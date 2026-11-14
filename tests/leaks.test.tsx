@@ -1021,6 +1021,7 @@ const Ropes = () => {
     clamp: true,
     curl: true,
     floats: 1,
+    render: "ribbon",
   });
 
   useFrame(function exerciseRopes() {
@@ -1045,6 +1046,7 @@ const Tether = () => {
     curve: new CatmullRomCurve3([new Vector3(-2, 1, 1), new Vector3(0, 2, 1), new Vector3(2, 1, 1)]),
     pinned: [0],
     debug: true,
+    render: "line",
   });
   return null;
 };
@@ -1105,7 +1107,7 @@ describe("mount/unmount leak checks", () => {
     expectNoAsserts();
   });
 
-  it("useRope, its tethers, wind, water and debug leave the heap flat across cycles", async () => {
+  it("useRope, its tethers, wind, water, debug and each way of drawing leave the heap flat across cycles", async () => {
     const { baseline, after } = await cycles(<Ropes />, 80);
     expect(after).toBe(baseline);
     expectNoAsserts();

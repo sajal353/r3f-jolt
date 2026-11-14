@@ -3,6 +3,12 @@ import type Jolt from "jolt-physics";
 import type { JoltModule, PhysicsTiming } from "../types";
 import type { SoftBodyVertices } from "./softBodyVertices";
 
+/** Something else read off the body, kept on the same two steps as the vertices. */
+export interface TrackerFollower {
+  read: () => void;
+  snap: () => void;
+}
+
 /**
  * `createTransformTracker` for a soft body: every vertex is blended between
  * the last two steps, or a cloth judders exactly as an un-interpolated rigid
@@ -26,6 +32,8 @@ export const createVertexTracker = (count: number) => {
   let lastRestores = 0;
   let primed = false;
   let resting = false;
+  let blended = 1;
+  let follower: TrackerFollower | null = null;
 
   /** A restored world has no history worth blending from. */
   const forgetIfRestored = (timing: PhysicsTiming) => {
@@ -49,14 +57,17 @@ export const createVertexTracker = (count: number) => {
       current[index * 3 + 1] = heap[source + 1] + y;
       current[index * 3 + 2] = heap[source + 2] + z;
     }
+    follower?.read();
   };
 
   const snap = () => {
     previous.set(current);
     previousOrigin.copy(currentOrigin);
+    follower?.snap();
   };
 
   const blend = (alpha: number) => {
+    blended = alpha;
     origin.lerpVectors(previousOrigin, currentOrigin, alpha);
     bounds.makeEmpty();
 
@@ -101,6 +112,15 @@ export const createVertexTracker = (count: number) => {
     local: local as Readonly<Float32Array>,
     /** Of `local`, as of the last frame that changed it. */
     bounds: bounds as Readonly<Box3>,
+    /** How far `local` is from the earlier step to the later one. */
+    alpha: () => blended,
+
+    /** Reads and snaps `next` alongside the vertices from the next read on. */
+    follow: (next: TrackerFollower | null) => {
+      follower = next;
+      primed = false;
+      resting = false;
+    },
 
     /** Reads an awake body. Always returns true: the blend moves every frame. */
     update: (

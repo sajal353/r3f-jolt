@@ -1,19 +1,39 @@
 import { useEffect } from "react";
+import { useThree } from "@react-three/fiber";
 import { describe, expect, it } from "vitest";
-import { EllipseCurve, Quaternion, Vector3, type Curve } from "three";
+import {
+  CatmullRomCurve3,
+  EllipseCurve,
+  Quaternion,
+  Vector3,
+  type BufferAttribute,
+  type BufferGeometry,
+  type Camera,
+  type Curve,
+} from "three";
 import { useBox } from "@/Jolt/useBox";
 import { useRope, type RopeApi, type UseRopeOptions } from "@/Jolt/useRope";
 import { readRodRotation } from "@/Jolt/internal/rodBuild";
 import {
   expectNoAsserts,
   getApi,
+  loadDebugModule,
   Refused,
   renderPhysics,
   step,
   unmount,
+  updatePhysics,
 } from "./harness";
 
-const held: { ropes: RopeApi[] } = { ropes: [] };
+const held: { ropes: RopeApi[]; camera: Camera | null } = { ropes: [], camera: null };
+
+const Eye = () => {
+  const camera = useThree((state) => state.camera);
+  useEffect(() => {
+    held.camera = camera;
+  }, [camera]);
+  return null;
+};
 
 const Rope = ({ slot = 0, ...options }: UseRopeOptions & { slot?: number }) => {
   const [ref, api] = useRope(options);
@@ -350,6 +370,14 @@ describe("useRope", () => {
     expect(String(errors[0])).toMatch(/stateId 3 is taken by useRope/);
     expect(String(errors[1])).toMatch(/useRope: needs `points` or `curve`/);
 
+    await updatePhysics(
+      renderer,
+      <Refused onError={record}>
+        <Rope slot={3} {...hanging} radialSegments={2} />
+      </Refused>,
+    );
+    expect(String(errors[2])).toMatch(/`radialSegments` must be a whole number of 3 or more, received 2/);
+
     expectNoAsserts();
     await unmount(renderer);
   });
@@ -373,6 +401,258 @@ describe("useRope", () => {
       readRodRotation(jolt, motion, rod, read);
       expect(read.toArray()).toEqual(expected);
     }
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+});
+
+const SIDES = 6;
+
+const attribute = (geometry: BufferGeometry, name: string) =>
+  geometry.getAttribute(name) as BufferAttribute;
+
+const corner = (geometry: BufferGeometry, index: number) =>
+  new Vector3().fromBufferAttribute(attribute(geometry, "position"), index);
+
+/** A tube ring's centre, and its first side's direction from it. */
+const ring = (geometry: BufferGeometry, vertex: number) => {
+  const centre = new Vector3();
+  for (let side = 0; side < SIDES; side += 1) {
+    centre.add(corner(geometry, vertex * (SIDES + 1) + side));
+  }
+  centre.divideScalar(SIDES);
+  const first = corner(geometry, vertex * (SIDES + 1));
+  return { centre, radius: first.distanceTo(centre), axis: first.sub(centre).normalize() };
+};
+
+const coiled = (): UseRopeOptions => {
+  const points: Vector3[] = [new Vector3(0, 2.3, 0)];
+  for (let step = 0; step <= 36; step += 1) {
+    const turn = (step / 36) * Math.PI * 6;
+    points.push(new Vector3(Math.cos(turn) * 0.1 - 0.1, 2 - step * 0.03, Math.sin(turn) * 0.1));
+  }
+  return {
+    curve: new CatmullRomCurve3(points),
+    segments: 40,
+    pinned: "start",
+    clamp: true,
+    bendCompliance: 1e-4,
+    iterations: 10,
+  };
+};
+
+const versionOf = (api: RopeApi) => attribute(api.geometry, "position").version;
+
+/** Counts typed arrays built while `run` runs. */
+const countTypedArrays = async (run: () => Promise<void>) => {
+  const kinds = ["Float32Array", "Float64Array", "Uint8Array", "Uint16Array", "Uint32Array"] as const;
+  const originals = kinds.map((kind) => globalThis[kind]);
+  let built = 0;
+  kinds.forEach(function countKind(kind, index) {
+    const Original = originals[index] as unknown as new (...args: unknown[]) => object;
+    globalThis[kind] = class extends Original {
+      constructor(...args: unknown[]) {
+        super(...args);
+        built += 1;
+      }
+    } as never;
+  });
+  try {
+    await run();
+  } finally {
+    kinds.forEach(function restoreKind(kind, index) {
+      globalThis[kind] = originals[index] as never;
+    });
+  }
+  return built;
+};
+
+describe("useRope drawing", () => {
+  it("rings its tube at the radius, turned by each segment's frame", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      // Pinned at both ends, so `Optimize` reorders the rods.
+      <Rope {...coiled()} pinned="both" curl radialSegments={SIDES} radius={0.03} />,
+      { strict: true, interpolate: false },
+    );
+
+    await step(renderer, 45);
+
+    const api = rope();
+    const at = api.body.GetPosition();
+    const origin = new Vector3(at.GetX(), at.GetY(), at.GetZ());
+    const points = vertices(api);
+    const frame = new Quaternion();
+    const last = api.vertexCount - 1;
+
+    // A ring takes the +X of the segments either side, square to the strand.
+    const expectedAxis = (vertex: number) => {
+      const tangent = new Vector3();
+      const material = new Vector3();
+      for (const segment of [vertex - 1, vertex]) {
+        if (segment < 0 || segment > last - 1) continue;
+        tangent.add(points[segment + 1].clone().sub(points[segment]).normalize());
+        api.getRotation(segment, frame);
+        material.add(new Vector3(1, 0, 0).applyQuaternion(frame));
+      }
+      tangent.normalize();
+      return material.addScaledVector(tangent, -material.dot(tangent)).normalize();
+    };
+
+    for (let vertex = 0; vertex <= last; vertex += 1) {
+      const { centre, radius, axis } = ring(api.geometry, vertex);
+      expect(centre.distanceTo(points[vertex].clone().sub(origin))).toBeLessThan(1e-5);
+      expect(radius).toBeCloseTo(0.03, 5);
+      expect(axis.dot(expectedAxis(vertex))).toBeGreaterThan(0.9999);
+    }
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("never flips a ring while a coil straightens", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <Rope {...coiled()} radialSegments={SIDES} />,
+      { strict: true },
+    );
+
+    let worst = 1;
+    for (let frame = 0; frame < 240; frame += 1) {
+      await step(renderer);
+      const { geometry, vertexCount } = rope();
+      for (let vertex = 1; vertex < vertexCount; vertex += 1) {
+        worst = Math.min(worst, ring(geometry, vertex).axis.dot(ring(geometry, vertex - 1).axis));
+      }
+    }
+    expect(worst).toBeGreaterThan(0);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("turns its ribbon to the camera, and rewrites it asleep only when the camera moves", async () => {
+    held.ropes = [];
+    const scene = (
+      <>
+        <Eye />
+        <Floor />
+        <Rope
+          points={[
+            [-1, 0.5, 0],
+            [1, 0.5, 0.5],
+          ]}
+          segments={12}
+          render="ribbon"
+          radius={0.03}
+        />
+      </>
+    );
+    const renderer = await renderPhysics(scene, { strict: true, interpolate: false });
+
+    await step(renderer, 300);
+    const api = rope();
+    expect(api.isSleeping()).toBe(true);
+
+    const facesCamera = () => {
+      const at = api.body.GetPosition();
+      const eye = held.camera!.position.clone().sub(new Vector3(at.GetX(), at.GetY(), at.GetZ()));
+      for (let vertex = 0; vertex < api.vertexCount; vertex += 1) {
+        const left = corner(api.geometry, vertex * 2);
+        const right = corner(api.geometry, vertex * 2 + 1);
+        const centre = left.clone().add(right).multiplyScalar(0.5);
+        const across = right.sub(left);
+        expect(across.length()).toBeCloseTo(0.06, 5);
+        expect(across.normalize().dot(eye.clone().sub(centre).normalize())).toBeCloseTo(0, 4);
+      }
+    };
+    facesCamera();
+
+    const before = versionOf(api);
+    await step(renderer, 20);
+    expect(versionOf(api)).toBe(before);
+
+    held.camera!.position.set(3, 4, 2);
+    held.camera!.updateMatrixWorld();
+    await step(renderer);
+    expect(versionOf(api)).toBe(before + 1);
+    facesCamera();
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("uploads nothing while its tube sleeps, until it wakes, as a new radius wakes it", async () => {
+    held.ropes = [];
+    const tube = (radius: number) => (
+      <>
+        <Floor />
+        <Rope
+          points={[
+            [-1, 0.5, 0],
+            [1, 0.5, 0],
+          ]}
+          segments={12}
+          radius={radius}
+          radialSegments={SIDES}
+        />
+      </>
+    );
+    const renderer = await renderPhysics(tube(0.03), { strict: true, interpolate: false });
+
+    await step(renderer, 300);
+    const api = rope();
+    expect(api.isSleeping()).toBe(true);
+    const before = versionOf(api);
+    await step(renderer, 20);
+    expect(versionOf(api)).toBe(before);
+
+    await updatePhysics(renderer, tube(0.05), { strict: true, interpolate: false });
+    await step(renderer);
+    expect(versionOf(api)).toBe(before + 1);
+    expect(ring(api.geometry, 3).radius).toBeCloseTo(0.05, 5);
+
+    api.applyImpulse([0, 3, 0]);
+    await step(renderer, 2);
+    expect(versionOf(api)).toBe(before + 3);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("draws every frame without building typed arrays or growing the heap", async () => {
+    held.ropes = [];
+    const swinging: UseRopeOptions = {
+      points: [
+        [0, 2, 0],
+        [1.5, 2, 0],
+      ],
+      segments: 24,
+      pinned: "start",
+    };
+    const renderer = await renderPhysics(
+      <>
+        <Eye />
+        <Rope slot={0} {...swinging} debug />
+        <Rope slot={1} {...swinging} position={[0, 0, 1]} render="ribbon" />
+        <Rope slot={2} {...swinging} position={[0, 0, 2]} render="line" />
+      </>,
+    );
+    const module = await loadDebugModule();
+
+    await step(renderer, 20);
+    const free = module.JoltInterface.prototype.sGetFreeMemory();
+    const built = await countTypedArrays(async function drawFrames() {
+      for (let frame = 0; frame < 300; frame += 1) {
+        held.camera!.position.x = Math.sin(frame / 20) * 4;
+        await step(renderer);
+      }
+    });
+
+    expect(built).toBe(0);
+    expect(module.JoltInterface.prototype.sGetFreeMemory()).toBe(free);
+    expect(held.ropes.every((api) => !api.isSleeping())).toBe(true);
 
     expectNoAsserts();
     await unmount(renderer);

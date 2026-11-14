@@ -291,10 +291,10 @@ Verified: `Body.ApplyBuoyancyImpulse` and `BodyInterface.ApplyBuoyancyImpulse(bo
 
 The bulk of the work is here, not in the simulation.
 
-- [ ] Tube geometry per strand, oriented from `GetRodRotation(i)` — a distance chain has no frame, so its tubes twist arbitrarily
-- [ ] Camera-facing ribbon mode for hair cards
+- [x] Tube geometry per strand, oriented from `GetRodRotation(i)` — a distance chain has no frame, so its tubes twist arbitrarily
+- [x] Camera-facing ribbon mode for hair cards
 - [ ] Instanced strand rendering, thousands of strands in a handful of draw calls
-- [ ] Allocation-free per-frame update: heap views straight into `BufferAttribute`s, matching the 0.4.0 soft-body sync discipline
+- [x] Allocation-free per-frame update: heap views straight into `BufferAttribute`s, matching the 0.4.0 soft-body sync discipline. **Amended:** through the interpolated vertex tracker, as cloth is drawn, rather than straight from the heap; nothing is uploaded while a rope sleeps
 - [ ] Optional LOD: fewer simulated segments and interpolated strands with distance
 
 ### Self-collision
@@ -311,7 +311,7 @@ Jolt soft bodies collide only with rigid bodies: cloth folding onto itself passe
 - [x] Test rod rotations produce a continuous frame along a strand (no flips between adjacent segments)
 - [ ] Test hair roots track a bone exactly while tips lag
 - [ ] Test strands do not stretch beyond the LRA limit under a fast root snap
-- [ ] Test per-frame strand update allocates nothing across N frames
+- [x] Test per-frame strand update allocates nothing across N frames
 - [ ] Demo: character with simulated hair plus a tow cable between two vehicles
 
 ---

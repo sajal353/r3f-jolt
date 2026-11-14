@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useFrame } from "@react-three/fiber";
-import { CatmullRomCurve3, Vector3, type Curve } from "three";
+import {
+  CanvasTexture,
+  CatmullRomCurve3,
+  DoubleSide,
+  FrontSide,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Vector3,
+  type Curve,
+  type Texture,
+} from "three";
 import { useBox } from "@/Jolt/useBox";
 import { useRope, type RopeApi, type UseRopeOptions } from "@/Jolt/useRope";
+import type { StrandRender } from "@/Jolt/internal/strandGeometry";
 import type { Vec3Tuple } from "@/Jolt/types";
 import { Controls, Floor, Hud, Tag } from "../../shared/Stage";
 import { Ball } from "../../shared/Ball";
@@ -17,9 +28,10 @@ const PIN_INSET = 0.15;
 const BEAM_HEIGHT = 5;
 const POLE_X = 0.5;
 const ROOT_HEIGHT = BEAM_HEIGHT - 0.3;
-const SIDE_OFFSET = 0.15;
+const SIDE_OFFSET = 0.2;
 const SPRING_BAR_X = 5;
 const LEAD = 0.3;
+const RENDERS: StrandRender[] = ["tube", "ribbon", "line"];
 
 type Register = (api: RopeApi) => () => void;
 
@@ -49,26 +61,65 @@ const Block = ({
   );
 };
 
-/** Lines for the segments and dots for the vertices, from the same buffer. */
+/** White with one dark band along the rope, so a twist shows as the band winding round. */
+const useStripes = () => {
+  const [texture] = useState(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 4;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, 32, 4);
+    context.fillStyle = "#2b2b2b";
+    context.fillRect(0, 0, 8, 4);
+    const stripes = new CanvasTexture(canvas);
+    stripes.wrapS = RepeatWrapping;
+    stripes.wrapT = RepeatWrapping;
+    stripes.colorSpace = SRGBColorSpace;
+    return stripes;
+  });
+
+  useEffect(() => () => texture.dispose(), [texture]);
+  return texture;
+};
+
+/** A striped tube or ribbon; as lines, dots for the vertices too. */
 const Rope = ({
   color,
+  stripes,
   onCreate,
   ...options
-}: UseRopeOptions & { color: string; onCreate: Register }) => {
+}: UseRopeOptions & { color: string; stripes: Texture; onCreate: Register }) => {
   const [ref, api] = useRope(options);
   useRegistered(api, onCreate);
+
+  if (options.render === "line") {
+    return (
+      <group ref={ref}>
+        {api && (
+          <>
+            <lineSegments geometry={api.geometry}>
+              <lineBasicMaterial color={color} />
+            </lineSegments>
+            <points geometry={api.geometry}>
+              <pointsMaterial color={color} size={0.07} />
+            </points>
+          </>
+        )}
+      </group>
+    );
+  }
 
   return (
     <group ref={ref}>
       {api && (
-        <>
-          <lineSegments geometry={api.geometry}>
-            <lineBasicMaterial color={color} />
-          </lineSegments>
-          <points geometry={api.geometry}>
-            <pointsMaterial color={color} size={0.07} />
-          </points>
-        </>
+        <mesh geometry={api.geometry} castShadow>
+          <meshStandardMaterial
+            color={color}
+            map={stripes}
+            side={options.render === "ribbon" ? DoubleSide : FrontSide}
+          />
+        </mesh>
       )}
     </group>
   );
@@ -94,6 +145,10 @@ const pigtail = (x: number, z: number): Curve<Vector3> => {
 export const RopeScene = () => {
   const [ropes, setRopes] = useState<RopeApi[]>([]);
   const [round, setRound] = useState(0);
+  const [render, setRender] = useState<StrandRender>("tube");
+  const build = `${render}-${round}`;
+  const stripes = useStripes();
+  const drawn = { render, stripes };
   const [readout, setReadout] = useState("");
   const shots = useShots();
   const curls = useMemo(
@@ -142,7 +197,8 @@ export const RopeScene = () => {
       <Block position={[POST_LEFT, POST_HEIGHT / 2, 0]} size={[0.2, POST_HEIGHT, 0.2]} />
       <Block position={[POST_RIGHT, POST_HEIGHT / 2, 0]} size={[0.2, POST_HEIGHT, 0.2]} />
       <Rope
-        key={`catenary-${round}`}
+        key={`catenary-${build}`}
+        {...drawn}
         color="#f5cba7"
         onCreate={registerCatenary}
         points={[
@@ -153,6 +209,7 @@ export const RopeScene = () => {
         segments={40}
         pinned="both"
         lra="geodesic"
+        radius={0.035}
         iterations={10}
         linearDamping={0.3}
       />
@@ -163,7 +220,8 @@ export const RopeScene = () => {
         it, the clamped cable holds.
       */}
       <Rope
-        key={`hinged-${round}`}
+        key={`hinged-${build}`}
+        {...drawn}
         color="#e59866"
         onCreate={register}
         points={[
@@ -172,11 +230,13 @@ export const RopeScene = () => {
         ]}
         segments={20}
         pinned="start"
+        radius={0.035}
         iterations={10}
         linearDamping={0.3}
       />
       <Rope
-        key={`clamped-${round}`}
+        key={`clamped-${build}`}
+        {...drawn}
         color="#5dade2"
         onCreate={register}
         points={[
@@ -188,7 +248,7 @@ export const RopeScene = () => {
         clamp
         bendCompliance={1e-5}
         iterations={10}
-        radius={0.04}
+        radius={0.05}
       />
 
       <Block
@@ -198,7 +258,8 @@ export const RopeScene = () => {
       />
       {curls.map((curve, index) => (
         <Rope
-          key={`curl-${round}-${index}`}
+          key={`curl-${build}-${index}`}
+          {...drawn}
           color={index === 0 ? "#af7ac5" : "#bdc3c7"}
           onCreate={register}
           curve={curve}
@@ -207,6 +268,7 @@ export const RopeScene = () => {
           clamp
           curl={index === 0}
           bendCompliance={1e-4}
+          radius={0.03}
           iterations={10}
           linearDamping={0.5}
         />
@@ -222,9 +284,14 @@ export const RopeScene = () => {
       <Tag position={[POLE_X + 1, BEAM_HEIGHT + 0.5, 0]}>hinged · clamp</Tag>
       <Tag position={[SPRING_BAR_X, BEAM_HEIGHT + 0.7, 0]}>curl · straight</Tag>
 
-      <Controls position={[0, 6.6, 0]}>
+      <Controls position={[0, -0.8, 3]}>
         <button onClick={shove}>shove</button>
         <button onClick={() => setRound((count) => count + 1)}>rebuild</button>
+        {RENDERS.map((each) => (
+          <button key={each} aria-pressed={render === each} onClick={() => setRender(each)}>
+            {each}
+          </button>
+        ))}
       </Controls>
       <Hud position={[(POST_LEFT + POST_RIGHT) / 2, 1.2, 0]}>{readout}</Hud>
     </>

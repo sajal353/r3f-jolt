@@ -1080,13 +1080,17 @@ const [ref, rope] = useRope({
 });
 
 return (
-  <lineSegments ref={ref} geometry={rope?.geometry}>
-    <lineBasicMaterial />
-  </lineSegments>
+  <group ref={ref}>
+    {rope && (
+      <mesh geometry={rope.geometry}>
+        <meshStandardMaterial />
+      </mesh>
+    )}
+  </group>
 );
 ```
 
-Read at mount: `points` (relative to `position`) or `curve` (a three.js `Curve<Vector3>`), `segments` (resamples `points` into equal segments; `16` for a `curve`), `position`, `pinned` (`"start"` · `"end"` · `"both"` · vertex indices), `clamp`, `curl`, `stretchCompliance` (`0`), `bendCompliance` (`0.01`), `mass` (total; 1 kg a vertex by default), `lra` (`"none"` · `"euclidean"` · `"geodesic"`), `lraMaxDistanceMultiplier`, `stateId`, `maxLinearVelocity`, `allowSleeping`, `userData`, `layer`, `group`, `mask`, `collisionGroup`, `enabled`, `debug`, `settingsOverride(shared, creation)`. Live: `radius` (`0.02`), `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`), `floats`, `onEnterWater`, `onExitWater`.
+Read at mount: `points` (relative to `position`) or `curve` (a three.js `Curve<Vector3>`), `segments` (resamples `points` into equal segments; `16` for a `curve`), `position`, `pinned` (`"start"` · `"end"` · `"both"` · vertex indices), `clamp`, `curl`, `stretchCompliance` (`0`), `bendCompliance` (`0.01`), `mass` (total; 1 kg a vertex by default), `lra` (`"none"` · `"euclidean"` · `"geodesic"`), `lraMaxDistanceMultiplier`, `render` (`"tube"` · `"ribbon"` · `"line"`), `radialSegments` (`8`), `stateId`, `maxLinearVelocity`, `allowSleeping`, `userData`, `layer`, `group`, `mask`, `collisionGroup`, `enabled`, `debug`, `settingsOverride(shared, creation)`. Live: `radius` (`0.02`), `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`), `floats`, `onEnterWater`, `onExitWater`.
 
 The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `segmentCount`, `restLength`, `length()`, `getRotation(segment, target?)`, and the soft-body members `setEnabled`, `applyForce`, `applyImpulse`, `setLinearVelocity`, `setPosition`, `wake`, `sleep`, `isSleeping`, `getVertex`, `setVertex`, `setVertexVelocity`, `pin`, `isPinned`, `setWind`, `saveState`, `restoreState`.
 
@@ -1094,6 +1098,7 @@ The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `segmentCount`, `restLe
 - **Two stiffnesses, not three.** `stretchCompliance` covers stretch and shear, `bendCompliance` bend and twist: Jolt has one value for each pair. `0.01` hangs like rope, `1e-5` holds its shape like cable.
 - **`curl`** makes the authored shape the rest shape, so a pre-curled strand springs back to it. Off, the rest shape is straight.
 - **`lra` tethers** stop a rope stretching past its length however hard it is pulled. Each free vertex is tethered to the nearest pin on either side: `"geodesic"` measures along the rope, `"euclidean"` straight across.
+- **`geometry`** is the rope as drawn, interpolated, and rewritten in place each frame it moves; a sleeping rope uploads nothing. A `"tube"` of `radius` is turned by each segment's frame, so a striped material shows the twist. A `"ribbon"` `2 × radius` wide turns to face the camera; where the rope points straight at the camera it goes edge-on, so give it a double-sided material. `"line"` is segments for `<lineSegments>`. A tube or ribbon has normals and a `uv`: v is metres along the rope at rest, and a tube's u runs round it. Put it under the `ref` object, which follows the rope.
 - **`getRotation(segment)`** is the segment's material frame as of the last step: local +Z along the segment, +X turning with the twist.
 - **`radius`** is the collision thickness: vertices keep that far off what they touch, and `airDrag` acts on a segment `2 × radius` wide, across it only.
 - **Rays and shape casts do not hit a rope**: it has no faces. `useBodyContacts` and `useSensor` work on it as on any soft body.

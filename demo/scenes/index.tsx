@@ -916,7 +916,9 @@ export const categories: Category[] = [
             built straight out from either side of a pole: the pinned end hinges
             and the rope swings past the pole, while the <code>clamp</code>ed
             cable holds its line. Right, a strand with <code>curl</code> keeps
-            its coil and one without hangs straight.
+            its coil and one without hangs straight. The buttons pick what{" "}
+            <code>render</code> draws: tubes twist with each segment&apos;s
+            frame, which the stripe shows; ribbons turn to face the camera.
           </>
         ),
       },
