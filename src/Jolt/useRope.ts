@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
+  BufferGeometry,
   LineSegments,
+  Matrix4,
   Quaternion,
   Vector3,
-  type BufferGeometry,
   type Camera,
   type Curve,
   type Object3D,
@@ -20,7 +21,7 @@ import {
   type RodTopology,
 } from "./internal/rodBuild";
 import { dragSegments } from "./internal/rodAir";
-import { createRodFrames, type SegmentFrames } from "./internal/rodFrames";
+import { blendSegmentRotation, createRodFrames } from "./internal/rodFrames";
 import {
   createStrandGeometry,
   type StrandGeometry,
@@ -98,12 +99,21 @@ export interface UseRopeOptions extends Omit<SoftBodyBodyOptions, "vertexRadius"
   lraMaxDistanceMultiplier?: number;
   /**
    * What `api.geometry` is: a `"tube"` of `radius` that twists with the rope,
-   * a `"ribbon"` `radius` × 2 wide that turns to face the camera, or `"line"`
-   * segments. Default `"tube"`.
+   * a `"ribbon"` `radius` × 2 wide that turns to face the camera, `"line"`
+   * segments, or nothing (`"none"`, for meshes placed by `getSegmentMatrix`).
+   * Or your own geometry modelled along +Z, z in metres along the rope at
+   * rest, which is bent along the rope and twists with it. Default `"tube"`.
    */
   render?: StrandRender;
   /** Sides of the tube. Default 8. */
   radialSegments?: number;
+  /**
+   * Points drawn between each two vertices, on a smooth curve through them,
+   * so a rope of few segments draws without kinks. Default 0.
+   */
+  smoothing?: number;
+  /** Draws the tube or ribbon at this radius in place of `radius`, which still collides. Live. */
+  renderRadius?: number;
 }
 
 export interface RopeApi extends SoftBodyBaseApi {
@@ -123,6 +133,12 @@ export interface RopeApi extends SoftBodyBaseApi {
    * along the segment, and +X turns with the rope's twist.
    */
   getRotation: (segment: number, target?: Quaternion) => Quaternion;
+  /**
+   * A segment's world transform as drawn this frame: at its middle, turned by
+   * its frame, interpolated like `geometry`. For an `InstancedMesh` of links or
+   * beads; read it in a `useFrame` after `useRope`'s, in the same component.
+   */
+  getSegmentMatrix: (segment: number, target?: Matrix4) => Matrix4;
 }
 
 const DEFAULT_RADIUS = 0.02;
@@ -160,14 +176,13 @@ const pinFlags = (strands: RodStrands, pinned: RopePin | undefined) => {
   return flags;
 };
 
-const sidesOf = (radialSegments: number | undefined) => {
-  const sides = radialSegments ?? DEFAULT_RADIAL_SEGMENTS;
-  if (!Number.isInteger(sides) || sides < 3) {
+const wholeNumber = (name: string, value: number, least: number) => {
+  if (!Number.isInteger(value) || value < least) {
     throw new Error(
-      `[r3f-jolt] useRope: \`radialSegments\` must be a whole number of 3 or more, received ${sides}.`,
+      `[r3f-jolt] useRope: \`${name}\` must be a whole number of ${least} or more, received ${value}.`,
     );
   }
-  return sides;
+  return value;
 };
 
 const measureLength = (
@@ -197,8 +212,8 @@ interface RopeInternals {
   debugLines: StrandGeometry | null;
   /** Reused every frame: the tracker's arrays, the rod frames and the eye. */
   pose: StrandPose & { eye: Vector3 };
-  /** Where a ribbon last faced. */
-  facedFrom: Vector3;
+  /** What the geometry was last drawn for, beyond the vertices. */
+  drawnFor: { eye: Vector3; radius: number };
 }
 
 /** The camera in the rope's own space, which is the world shifted to its origin. */
@@ -206,21 +221,22 @@ const eyeOf = (camera: Camera, origin: Readonly<Vector3>, target: Vector3) =>
   target.setFromMatrixPosition(camera.matrixWorld).sub(origin);
 
 /**
- * Draws a rope that moved, and a ribbon whose camera moved. A sleeping rope
- * is left alone otherwise: a change of radius wakes it, as every live option does.
+ * Draws a rope that moved, a ribbon whose camera moved, and a new radius. A
+ * sleeping rope is left alone otherwise.
  */
 const drawRope = (inner: RopeInternals, moved: boolean, radius: number, camera: Camera) => {
-  const { handle, render, strands, debugLines, pose, facedFrom } = inner;
+  const { handle, render, strands, debugLines, pose, drawnFor } = inner;
   const { tracker } = handle;
   const turned =
-    render === "ribbon" && !eyeOf(camera, tracker.origin, pose.eye).equals(facedFrom);
-  if (!moved && !turned) return;
+    render === "ribbon" && !eyeOf(camera, tracker.origin, pose.eye).equals(drawnFor.eye);
+  if (!moved && !turned && radius === drawnFor.radius) return;
 
   pose.radius = radius;
   pose.alpha = tracker.alpha();
   strands.write(pose);
   if (moved) debugLines?.write(pose);
-  facedFrom.copy(pose.eye);
+  drawnFor.eye.copy(pose.eye);
+  drawnFor.radius = radius;
 };
 
 /**
@@ -250,7 +266,15 @@ export const useRope = (options: UseRopeOptions) => {
     requireRoomForBody(api.physicsSystem);
 
     const render = options.render ?? "tube";
-    const sides = sidesOf(options.radialSegments);
+    if (render instanceof BufferGeometry && !render.getAttribute("position")) {
+      throw new Error("[r3f-jolt] useRope: a `render` geometry needs a `position` attribute.");
+    }
+    const sides = wholeNumber(
+      "radialSegments",
+      options.radialSegments ?? DEFAULT_RADIAL_SEGMENTS,
+      3,
+    );
+    const smoothing = wholeNumber("smoothing", options.smoothing ?? 0, 0);
     const strands = packStrands([strandOf(options)], "useRope");
     const { shared, topology } = createRodSettings(
       jolt,
@@ -278,15 +302,14 @@ export const useRope = (options: UseRopeOptions) => {
     });
     const { motion, readable, tracker } = handle;
     const strandSet: StrandSet = { rest: strands.positions, starts: strands.starts };
-    const drawn = createStrandGeometry(strandSet, render, sides);
+    const drawn = createStrandGeometry(strandSet, render, { sides, smoothing });
     const geometry = drawn.geometry;
 
-    let frames: SegmentFrames | undefined;
-    if (render === "tube") {
-      const follower = createRodFrames(jolt, motion, topology.rodOf);
-      tracker.follow(follower);
-      frames = follower;
-    }
+    const frames = createRodFrames(jolt, motion, topology.rodOf);
+    tracker.follow(frames);
+    const middle = new Vector3();
+    const turn = new Quaternion();
+    const unit = new Vector3(1, 1, 1);
 
     const inner: RopeInternals = {
       handle,
@@ -295,21 +318,21 @@ export const useRope = (options: UseRopeOptions) => {
       debugLines: null,
       pose: {
         positions: tracker.local,
-        bounds: tracker.bounds,
         radius: 0,
         frames,
         alpha: 1,
         eye: new Vector3(),
       },
-      facedFrom: new Vector3(),
+      drawnFor: { eye: new Vector3(), radius: -1 },
     };
     internals.current = inner;
 
+    // The overlay shows the simulated vertices, so it reuses only unsmoothed lines.
     const buildDebugLines = () => {
       let lineGeometry = geometry;
-      if (render !== "line") {
+      if (render !== "line" || smoothing > 0) {
         const own = createStrandGeometry(strandSet, "line");
-        own.write({ positions: tracker.local, bounds: tracker.bounds, radius: 0 });
+        own.write({ positions: tracker.local, radius: 0 });
         inner.debugLines = own;
         lineGeometry = own.geometry;
       }
@@ -343,6 +366,22 @@ export const useRope = (options: UseRopeOptions) => {
         const rod = topology.rodOf[segment];
         if (!readable() || rod === undefined) return target.identity();
         return readRodRotation(jolt, motion, rod, target);
+      },
+
+      getSegmentMatrix: (segment, target = new Matrix4()) => {
+        const start = topology.segmentStart[segment];
+        if (!readable() || start === undefined) return target.identity();
+        const local = tracker.local;
+        middle
+          .set(
+            local[start * 3] + local[start * 3 + 3],
+            local[start * 3 + 1] + local[start * 3 + 4],
+            local[start * 3 + 2] + local[start * 3 + 5],
+          )
+          .multiplyScalar(0.5)
+          .add(tracker.origin);
+        blendSegmentRotation(frames, segment, tracker.alpha(), turn);
+        return target.compose(middle, turn, unit);
       },
     };
 
@@ -402,7 +441,7 @@ export const useRope = (options: UseRopeOptions) => {
       ? tracker.update(api.Jolt, body, layout, api.timing)
       : tracker.rest(api.Jolt, body, layout, api.timing);
 
-    drawRope(inner, moved, radius, camera);
+    drawRope(inner, moved, options.renderRadius ?? radius, camera);
 
     ref.current?.position.copy(tracker.origin);
     ropeApi.debugMesh?.position.copy(tracker.origin);

@@ -911,14 +911,14 @@ export const categories: Category[] = [
         hook: "useRope",
         hint: (
           <>
-            <b>Click</b> to throw a ball. Left, a rope between two posts settles
-            to a catenary on geodesic <code>lra</code> tethers. Middle, two ropes
-            built straight out from either side of a pole: the pinned end hinges
-            and the rope swings past the pole, while the <code>clamp</code>ed
-            cable holds its line. Right, a strand with <code>curl</code> keeps
-            its coil and one without hangs straight. The buttons pick what{" "}
-            <code>render</code> draws: tubes twist with each segment&apos;s
-            frame, which the stripe shows; ribbons turn to face the camera.
+            <b>Click</b> to throw a ball. Left, a catenary on geodesic{" "}
+            <code>lra</code> tethers. Middle, a hinged rope swings past its pole
+            while the <code>clamp</code>ed cable holds. Right, <code>curl</code>{" "}
+            keeps a coil; without it the strand hangs straight. The buttons pick{" "}
+            <code>render</code>, curved by <code>smoothing</code>: the stripe
+            shows a tube&apos;s twist, ribbons face the camera. Far right, links
+            placed by <code>getSegmentMatrix</code> and a modelled braid passed
+            as <code>render</code>.
           </>
         ),
       },

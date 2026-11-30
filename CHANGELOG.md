@@ -5,7 +5,9 @@
 ### Ropes
 
 - `useRope`: a rope, cable or strand as a Cosserat rod, from `points` or a `curve`, with `segments`, `pinned` (`"start"` · `"end"` · `"both"` · indices), `clamp`, `curl`, `stretchCompliance`, `bendCompliance`, `mass`, `lra`, `lraMaxDistanceMultiplier`, `radius` and the soft-body body options. Its api adds `segmentCount`, `restLength`, `length()` and `getRotation(segment, target?)` to the soft-body members. `UseRopeOptions`, `RopeApi` and `RopePin` are exported.
-- `render` on `useRope`: `api.geometry` is a `"tube"` (default) turned by each segment's frame, with `radialSegments`; a camera-facing `"ribbon"`; or `"line"` segments. Interpolated, rewritten in place, nothing uploaded while the rope sleeps. A tube or ribbon has normals and a `uv` with v in metres along the rope. `StrandRender` is exported.
+- `render` on `useRope`: `api.geometry` is a `"tube"` (default) turned by each segment's frame, with `radialSegments`; a camera-facing `"ribbon"`; `"line"` segments; your own `BufferGeometry`, modelled along +Z and bent along the rope; or `"none"`. Interpolated, rewritten in place, nothing uploaded while the rope sleeps. A tube or ribbon has normals and a `uv` with v in metres along the rope. `StrandRender` is exported.
+- `smoothing` (points drawn between vertices, on a curve through them) and `renderRadius` (draw thickness apart from the collision `radius`) on `useRope`.
+- `getSegmentMatrix(segment, target?)` on the rope api: a segment's interpolated world transform, for an `InstancedMesh` of links or beads.
 - `SoftBodyBaseApi` and `SoftBodyBodyOptions`: what `useSoftBody` and `useRope` share, exported.
 - `debugColors.rope`.
 
@@ -15,7 +17,7 @@
 
 ### Demo
 
-- Systems › Rope: a catenary between two posts, a hinged rope beside a clamped cable, and a strand with `curl` beside one without, drawn as striped tubes, ribbons or lines.
+- Systems › Rope: a catenary between two posts, a hinged rope beside a clamped cable, and a strand with `curl` beside one without, drawn as striped tubes, ribbons or lines; an instanced chain and a modelled braid bent along its rope.
 - Systems › Gravity: the ragdoll mannequin joins the room. It goes limp when gravity turns, falls to the new floor and gets up on it. Systems › Gravity tunnel is gone.
 
 ## 0.5.0

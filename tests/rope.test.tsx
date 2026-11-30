@@ -1,19 +1,22 @@
 import { useEffect } from "react";
 import { useThree } from "@react-three/fiber";
+import { BoxGeometry } from "three";
 import { describe, expect, it } from "vitest";
 import {
+  BufferAttribute,
+  BufferGeometry,
   CatmullRomCurve3,
   EllipseCurve,
+  Matrix4,
   Quaternion,
   Vector3,
-  type BufferAttribute,
-  type BufferGeometry,
   type Camera,
   type Curve,
+  type Object3D,
 } from "three";
 import { useBox } from "@/Jolt/useBox";
 import { useRope, type RopeApi, type UseRopeOptions } from "@/Jolt/useRope";
-import { readRodRotation } from "@/Jolt/internal/rodBuild";
+import { readRodRotation, strandFromCurve } from "@/Jolt/internal/rodBuild";
 import {
   expectNoAsserts,
   getApi,
@@ -25,7 +28,11 @@ import {
   updatePhysics,
 } from "./harness";
 
-const held: { ropes: RopeApi[]; camera: Camera | null } = { ropes: [], camera: null };
+const held: { ropes: RopeApi[]; objects: Object3D[]; camera: Camera | null } = {
+  ropes: [],
+  objects: [],
+  camera: null,
+};
 
 const Eye = () => {
   const camera = useThree((state) => state.camera);
@@ -40,7 +47,8 @@ const Rope = ({ slot = 0, ...options }: UseRopeOptions & { slot?: number }) => {
 
   useEffect(() => {
     if (api) held.ropes[slot] = api;
-  }, [api, slot]);
+    if (ref.current) held.objects[slot] = ref.current;
+  }, [api, ref, slot]);
 
   return <lineSegments ref={ref} geometry={api?.geometry} />;
 };
@@ -378,6 +386,22 @@ describe("useRope", () => {
     );
     expect(String(errors[2])).toMatch(/`radialSegments` must be a whole number of 3 or more, received 2/);
 
+    await updatePhysics(
+      renderer,
+      <Refused key="smoothing" onError={record}>
+        <Rope slot={4} {...hanging} smoothing={1.5} />
+      </Refused>,
+    );
+    expect(String(errors[3])).toMatch(/`smoothing` must be a whole number of 0 or more, received 1.5/);
+
+    await updatePhysics(
+      renderer,
+      <Refused key="model" onError={record}>
+        <Rope slot={5} {...hanging} render={new BufferGeometry()} />
+      </Refused>,
+    );
+    expect(String(errors[4])).toMatch(/a `render` geometry needs a `position` attribute/);
+
     expectNoAsserts();
     await unmount(renderer);
   });
@@ -621,6 +645,183 @@ describe("useRope drawing", () => {
     await unmount(renderer);
   });
 
+  it("draws at renderRadius while it collides at radius, redrawn asleep when that changes", async () => {
+    held.ropes = [];
+    const thick = (renderRadius: number) => (
+      <>
+        <Floor />
+        <Rope
+          points={[
+            [-1, 0.5, 0],
+            [1, 0.5, 0],
+          ]}
+          segments={12}
+          radius={0.03}
+          renderRadius={renderRadius}
+          radialSegments={SIDES}
+        />
+      </>
+    );
+    const renderer = await renderPhysics(thick(0.08), { strict: true, interpolate: false });
+
+    await step(renderer, 300);
+    const api = rope();
+    expect(api.isSleeping()).toBe(true);
+    for (const point of vertices(api)) expect(point.y).toBeLessThan(0.04);
+    expect(ring(api.geometry, 4).radius).toBeCloseTo(0.08, 5);
+
+    const before = versionOf(api);
+    await updatePhysics(renderer, thick(0.1), { strict: true, interpolate: false });
+    await step(renderer);
+    expect(versionOf(api)).toBe(before + 1);
+    expect(api.isSleeping()).toBe(true);
+    expect(ring(api.geometry, 4).radius).toBeCloseTo(0.1, 5);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("smooths between its vertices, passing through each", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <Rope {...hanging} pinned="start" smoothing={2} radialSegments={SIDES} />,
+      { strict: true, interpolate: false },
+    );
+
+    await step(renderer, 30);
+    const api = rope();
+    const at = api.body.GetPosition();
+    const origin = new Vector3(at.GetX(), at.GetY(), at.GetZ());
+    const drawnPoints = (api.vertexCount - 1) * 3 + 1;
+    expect(attribute(api.geometry, "position").count).toBe(drawnPoints * (SIDES + 1));
+    vertices(api).forEach(function passesThrough(point, vertex) {
+      expect(ring(api.geometry, vertex * 3).centre.distanceTo(point.sub(origin))).toBeLessThan(1e-5);
+    });
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("bends a model along the rope exactly where a tube would ring it", async () => {
+    held.ropes = [];
+    const options = { ...coiled(), pinned: "both" as const, curl: true, radius: 0.03 };
+    const rest = strandFromCurve(options.curve!, options.segments!);
+    const points: number[] = [];
+    let along = 0;
+    for (let vertex = 0; vertex <= options.segments!; vertex += 1) {
+      if (vertex > 0) {
+        along += Math.hypot(
+          rest[vertex * 3] - rest[vertex * 3 - 3],
+          rest[vertex * 3 + 1] - rest[vertex * 3 - 2],
+          rest[vertex * 3 + 2] - rest[vertex * 3 - 1],
+        );
+      }
+      for (let side = 0; side <= SIDES; side += 1) {
+        const angle = ((side % SIDES) / SIDES) * Math.PI * 2;
+        points.push(Math.cos(angle) * 0.03, Math.sin(angle) * 0.03, along);
+      }
+    }
+    const model = new BufferGeometry();
+    model.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
+
+    const renderer = await renderPhysics(
+      <>
+        <Rope slot={0} {...options} radialSegments={SIDES} />
+        <Rope slot={1} {...options} render={model} />
+      </>,
+      { strict: true },
+    );
+
+    await step(renderer, 45);
+    const tube = attribute(rope(0).geometry, "position");
+    const bent = attribute(rope(1).geometry, "position");
+    expect(bent.count).toBe(tube.count);
+    for (let at = 0; at < tube.count; at += 1) {
+      expect(corner(rope(1).geometry, at).distanceTo(corner(rope(0).geometry, at))).toBeLessThan(1e-5);
+    }
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("places each segment's matrix at its middle, turned by its frame", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <Rope {...coiled()} render="none" />,
+      { strict: true, interpolate: false },
+    );
+
+    await step(renderer, 30);
+    const api = rope();
+    expect(api.geometry.getAttribute("position")).toBeUndefined();
+
+    const matrix = new Matrix4();
+    const position = new Vector3();
+    const turn = new Quaternion();
+    const scale = new Vector3();
+    const frame = new Quaternion();
+    const points = vertices(api);
+    for (let segment = 0; segment < api.segmentCount; segment += 1) {
+      api.getSegmentMatrix(segment, matrix).decompose(position, turn, scale);
+      const middle = points[segment].clone().add(points[segment + 1]).multiplyScalar(0.5);
+      expect(position.distanceTo(middle)).toBeLessThan(1e-5);
+      expect(Math.abs(turn.dot(api.getRotation(segment, frame)))).toBeCloseTo(1, 5);
+      expect(scale.distanceTo(new Vector3(1, 1, 1))).toBeLessThan(1e-5);
+    }
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("blends segment matrices between steps exactly as it draws", async () => {
+    held.ropes = [];
+    held.objects = [];
+    const renderer = await renderPhysics(<Rope {...coiled()} render="line" />, { strict: true });
+
+    const matrix = new Matrix4();
+    const position = new Vector3();
+    const turn = new Quaternion();
+    const scale = new Vector3();
+    const watched = [0, 9, 20, 39];
+    const earlier = watched.map(() => new Quaternion());
+    const later = watched.map(() => new Quaternion());
+    const expected = new Quaternion();
+    let lastStep = -1;
+    let blended = 0;
+
+    for (let frameNumber = 0; frameNumber < 40; frameNumber += 1) {
+      await step(renderer, 1, 1 / 90);
+      const api = rope();
+      const { timing } = getApi();
+      // Each step's rotations, so the blend between the last two can be checked.
+      if (timing.stepCount !== lastStep) {
+        lastStep = timing.stepCount;
+        watched.forEach(function recordStep(segment, index) {
+          earlier[index].copy(later[index]);
+          api.getRotation(segment, later[index]);
+        });
+      }
+      if (frameNumber < 3) continue;
+
+      const origin = held.objects[0].position;
+      watched.forEach(function matchesDrawing(segment, index) {
+        api.getSegmentMatrix(segment, matrix).decompose(position, turn, scale);
+        const middle = corner(api.geometry, segment)
+          .add(corner(api.geometry, segment + 1))
+          .multiplyScalar(0.5)
+          .add(origin);
+        expect(position.distanceTo(middle)).toBeLessThan(1e-5);
+        expected.copy(earlier[index]).slerp(later[index], timing.alpha);
+        expect(Math.abs(turn.dot(expected))).toBeGreaterThan(0.99999);
+      });
+      if (timing.alpha > 0.1 && timing.alpha < 0.9) blended += 1;
+    }
+    expect(blended).toBeGreaterThan(5);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
   it("draws every frame without building typed arrays or growing the heap", async () => {
     held.ropes = [];
     const swinging: UseRopeOptions = {
@@ -635,10 +836,19 @@ describe("useRope drawing", () => {
       <>
         <Eye />
         <Rope slot={0} {...swinging} debug />
-        <Rope slot={1} {...swinging} position={[0, 0, 1]} render="ribbon" />
+        <Rope slot={1} {...swinging} position={[0, 0, 1]} render="ribbon" smoothing={2} />
         <Rope slot={2} {...swinging} position={[0, 0, 2]} render="line" />
+        <Rope slot={3} {...swinging} position={[0, 0, 3]} render="none" />
+        <Rope
+          slot={4}
+          {...swinging}
+          position={[0, 0, 4]}
+          render={new BoxGeometry(0.04, 0.04, 1.5, 1, 1, 30).translate(0, 0, 0.75)}
+          smoothing={1}
+        />
       </>,
     );
+    const matrix = new Matrix4();
     const module = await loadDebugModule();
 
     await step(renderer, 20);
@@ -647,6 +857,7 @@ describe("useRope drawing", () => {
       for (let frame = 0; frame < 300; frame += 1) {
         held.camera!.position.x = Math.sin(frame / 20) * 4;
         await step(renderer);
+        for (let segment = 0; segment < 24; segment += 1) held.ropes[3].getSegmentMatrix(segment, matrix);
       }
     });
 

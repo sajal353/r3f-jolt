@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { Box3, Vector3, type BufferAttribute, type BufferGeometry } from "three";
-import {
-  createStrandGeometry,
-  type StrandRender,
-  type StrandSet,
-} from "@/Jolt/internal/strandGeometry";
+import { BoxGeometry, Vector3, type BufferAttribute, type BufferGeometry } from "three";
+import { createStrandGeometry, type StrandSet } from "@/Jolt/internal/strandGeometry";
+
+type Drawn = "tube" | "ribbon" | "line";
 
 const SIDES = 6;
+const HALF = Math.SQRT1_2;
+
+/** Segment rotations, xyzw each, turning +X to +Y or to +Z. */
+const turning = (...towards: ("y" | "z")[]) =>
+  new Float32Array(towards.flatMap((axis) => (axis === "y" ? [0, 0, HALF, HALF] : [0, -HALF, 0, HALF])));
 
 const strandOf = (points: Vector3[], more: Vector3[][] = []): StrandSet => {
   const all = [points, ...more];
@@ -20,11 +23,7 @@ const strandOf = (points: Vector3[], more: Vector3[][] = []): StrandSet => {
   };
 };
 
-const poseOf = (strands: StrandSet, radius: number) => ({
-  positions: strands.rest,
-  bounds: new Box3().setFromArray(strands.rest),
-  radius,
-});
+const poseOf = (strands: StrandSet, radius: number) => ({ positions: strands.rest, radius });
 
 const attribute = (geometry: BufferGeometry, name: string) =>
   geometry.getAttribute(name) as BufferAttribute;
@@ -95,8 +94,8 @@ const countTypedArrays = (run: () => void) => {
 describe("strand geometry", () => {
   it("rings each vertex of a tube at the radius, square to the strand, faced out", () => {
     const strands = strandOf(straight());
-    const frames = { previous: new Float32Array([0, 1, 0, 0, 1, 0]), current: new Float32Array([0, 1, 0, 0, 1, 0]) };
-    const { geometry, write } = createStrandGeometry(strands, "tube", SIDES);
+    const frames = { previous: turning("y", "y"), current: turning("y", "y") };
+    const { geometry, write } = createStrandGeometry(strands, "tube", { sides: SIDES });
     write({ ...poseOf(strands, 0.1), frames, alpha: 1 });
 
     expect(attribute(geometry, "position").count).toBe(3 * (SIDES + 1));
@@ -122,10 +121,10 @@ describe("strand geometry", () => {
   it("turns a tube's rings by its frames, blended between the two steps", () => {
     const strands = strandOf(straight());
     const frames = {
-      previous: new Float32Array([0, 1, 0, 0, 1, 0]),
-      current: new Float32Array([0, 0, 1, 0, 0, 1]),
+      previous: turning("y", "y"),
+      current: turning("z", "z"),
     };
-    const { geometry, write } = createStrandGeometry(strands, "tube", SIDES);
+    const { geometry, write } = createStrandGeometry(strands, "tube", { sides: SIDES });
 
     write({ ...poseOf(strands, 0.1), frames, alpha: 0.5 });
     const halfway = ringAxis(geometry, 1);
@@ -138,7 +137,7 @@ describe("strand geometry", () => {
 
   it("carries a tube's rings down a coil without flipping when it has no frames", () => {
     const strands = strandOf(coil());
-    const { geometry, write } = createStrandGeometry(strands, "tube", SIDES);
+    const { geometry, write } = createStrandGeometry(strands, "tube", { sides: SIDES });
     write(poseOf(strands, 0.05));
 
     for (let vertex = 1; vertex < 40; vertex += 1) {
@@ -187,8 +186,8 @@ describe("strand geometry", () => {
     const strands = strandOf(straight(), [[new Vector3(0, 1, 0), new Vector3(1, 1, 0)]]);
     const per = { line: 1, ribbon: 2, tube: SIDES + 1 } as const;
 
-    for (const render of ["line", "ribbon", "tube"] as StrandRender[]) {
-      const { geometry } = createStrandGeometry(strands, render, SIDES);
+    for (const render of ["line", "ribbon", "tube"] as Drawn[]) {
+      const { geometry } = createStrandGeometry(strands, render, { sides: SIDES });
       const index = geometry.getIndex()!;
       for (let at = 0; at < index.count; at += 1) {
         const vertex = Math.floor(index.getX(at) / per[render]);
@@ -202,7 +201,7 @@ describe("strand geometry", () => {
 
   it("sets v to metres along each strand at rest, and bounds that take in the radius", () => {
     const strands = strandOf(straight(), [[new Vector3(0, 1, 0), new Vector3(0, 1, 2)]]);
-    const { geometry, write } = createStrandGeometry(strands, "tube", SIDES);
+    const { geometry, write } = createStrandGeometry(strands, "tube", { sides: SIDES });
     write(poseOf(strands, 0.1));
 
     const uv = attribute(geometry, "uv");
@@ -216,12 +215,128 @@ describe("strand geometry", () => {
     }
   });
 
+  it("draws a curve through the vertices with smoothing, passing through each", () => {
+    const arc = Array.from({ length: 8 }, (_, step) => {
+      const angle = (step / 7) * Math.PI * 1.5;
+      return new Vector3(Math.cos(angle), Math.sin(angle), 0);
+    });
+    const strands = strandOf(arc);
+    const { geometry, write } = createStrandGeometry(strands, "line", { smoothing: 3 });
+    write(poseOf(strands, 0));
+
+    expect(attribute(geometry, "position").count).toBe(7 * 4 + 1);
+    arc.forEach(function passesThrough(point, vertex) {
+      expect(vertexAt(geometry, "position", vertex * 4).distanceTo(point)).toBeLessThan(1e-6);
+    });
+    const chordMiddle = Math.cos(((1.5 * Math.PI) / 7) / 2);
+    for (let vertex = 1; vertex < 6; vertex += 1) {
+      const middle = vertexAt(geometry, "position", vertex * 4 + 2);
+      expect(middle.length()).toBeGreaterThan(0.99);
+      expect(middle.length()).toBeGreaterThan(chordMiddle + 0.05);
+
+      // Catmull-Rom halfway: (-a + 9b + 9c - d) / 16.
+      const halfway = arc[vertex].clone().add(arc[vertex + 1]).multiplyScalar(9)
+        .sub(arc[vertex - 1]).sub(arc[vertex + 2]).divideScalar(16);
+      expect(middle.distanceTo(halfway)).toBeLessThan(1e-6);
+    }
+  });
+
+  it("blends a smoothed tube's twist between the vertices' frames", () => {
+    const strands = strandOf(straight());
+    const same = turning("y", "z");
+    const { geometry, write } = createStrandGeometry(strands, "tube", { sides: SIDES, smoothing: 1 });
+    write({ ...poseOf(strands, 0.1), frames: { previous: same, current: same }, alpha: 1 });
+
+    const expected = [
+      new Vector3(0, 1, 0),
+      new Vector3(0, 1, 0.5),
+      new Vector3(0, 1, 1),
+      new Vector3(0, 0.5, 1),
+      new Vector3(0, 0, 1),
+    ];
+    expected.forEach(function matchesBlend(axis, point) {
+      expect(ringAxis(geometry, point).dot(axis.normalize())).toBeCloseTo(1, 5);
+    });
+  });
+
+  it("bounds a smoothed curve where it swings past its vertices", () => {
+    const step = [0, 0, 0, 1, 1, 1].map((y, index) => new Vector3(index * 0.2, y, 0));
+    const strands = strandOf(step);
+    const { geometry, write } = createStrandGeometry(strands, "line", { smoothing: 4 });
+    write(poseOf(strands, 0));
+
+    const position = attribute(geometry, "position");
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (let at = 0; at < position.count; at += 1) {
+      const point = vertexAt(geometry, "position", at);
+      lowest = Math.min(lowest, point.y);
+      highest = Math.max(highest, point.y);
+      expect(geometry.boundingBox!.containsPoint(point)).toBe(true);
+    }
+    expect(lowest).toBeLessThan(-0.01);
+    expect(highest).toBeGreaterThan(1.01);
+    expect(geometry.boundingBox!.min.y).toBeCloseTo(lowest, 6);
+  });
+
+  it("bends a model along a strand: x and y across its frame, z along it", () => {
+    const strands = strandOf(straight());
+    const frames = { previous: turning("y", "y"), current: turning("y", "y") };
+    const model = new BoxGeometry(0.2, 0.1, 3, 1, 1, 6).translate(0, 0, 1);
+    model.addGroup(0, 12, 0);
+    model.addGroup(12, model.getIndex()!.count - 12, 1);
+    const { geometry, write } = createStrandGeometry(strands, model);
+    write({ ...poseOf(strands, 0), frames, alpha: 1 });
+
+    // Along +X, material +X turned to +Y, so model (x, y, z) lands at (z, x, y),
+    // reaching past each end along the end segment.
+    const source = attribute(model, "position");
+    expect(attribute(geometry, "position").count).toBe(source.count);
+    for (let at = 0; at < source.count; at += 1) {
+      const [x, y, z] = vertexAt(model, "position", at).toArray();
+      const [nx, ny, nz] = vertexAt(model, "normal", at).toArray();
+      expect(vertexAt(geometry, "position", at).distanceTo(new Vector3(z, x, y))).toBeLessThan(1e-6);
+      expect(vertexAt(geometry, "normal", at).distanceTo(new Vector3(nz, nx, ny))).toBeLessThan(1e-6);
+    }
+    expect(Array.from(geometry.getIndex()!.array)).toEqual(Array.from(model.getIndex()!.array));
+    expect(Array.from(attribute(geometry, "uv").array)).toEqual(Array.from(attribute(model, "uv").array));
+    expect(geometry.groups).toEqual(model.groups);
+    expect(geometry.boundingBox!.min.x).toBeCloseTo(-0.5, 5);
+    expect(geometry.boundingBox!.max.x).toBeCloseTo(2.5, 5);
+  });
+
+  it("bends a copy of the model along every strand, and works out normals it lacks", () => {
+    const strands = strandOf(straight(), [[new Vector3(0, 1, 0), new Vector3(1, 1, 0)]]);
+    const model = new BoxGeometry(0.1, 0.1, 1).translate(0, 0, 0.5).toNonIndexed();
+    model.deleteAttribute("normal");
+    const { geometry, write } = createStrandGeometry(strands, model);
+    write(poseOf(strands, 0));
+
+    const count = attribute(model, "position").count;
+    expect(attribute(geometry, "position").count).toBe(count * 2);
+    expect(geometry.getIndex()!.getX(count)).toBe(count);
+    for (let at = 0; at < count * 2; at += 1) {
+      expect(vertexAt(geometry, "normal", at).length()).toBeCloseTo(1, 5);
+    }
+    expect(vertexAt(geometry, "position", count).y).toBeGreaterThan(0.9);
+  });
+
+  it("builds nothing to draw for none", () => {
+    const strands = strandOf(straight());
+    const { geometry, write } = createStrandGeometry(strands, "none");
+    write(poseOf(strands, 0));
+    expect(geometry.getAttribute("position")).toBeUndefined();
+  });
+
   it("writes in place without building a typed array", () => {
     const strands = strandOf(coil());
-    const frames = { previous: new Float32Array(39 * 3).fill(1), current: new Float32Array(39 * 3).fill(1) };
-    const drawn = (["tube", "ribbon", "line"] as StrandRender[]).map((render) =>
-      createStrandGeometry(strands, render, SIDES),
-    );
+    const frames = { previous: new Float32Array(39 * 4).fill(0.5), current: new Float32Array(39 * 4).fill(0.5) };
+    const model = new BoxGeometry(0.05, 0.05, 2, 1, 1, 20).translate(0, 0, 1);
+    const drawn = (["tube", "ribbon", "line"] as Drawn[]).flatMap((render) => [
+      createStrandGeometry(strands, render, { sides: SIDES }),
+      createStrandGeometry(strands, render, { sides: SIDES, smoothing: 3 }),
+    ]);
+    drawn.push(createStrandGeometry(strands, model, { smoothing: 2 }));
     const pose = { ...poseOf(strands, 0.02), frames, alpha: 0.5, eye: new Vector3(0, 0, 5) };
 
     const built = countTypedArrays(function writeMany() {

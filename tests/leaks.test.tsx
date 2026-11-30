@@ -7,6 +7,7 @@ import {
   BufferGeometry,
   CatmullRomCurve3,
   Group,
+  Matrix4,
   MeshBasicMaterial,
   PlaneGeometry,
   Skeleton,
@@ -1023,11 +1024,36 @@ const Ropes = () => {
     floats: 1,
     render: "ribbon",
   });
+  const [braid] = useState(() => new BoxGeometry(0.05, 0.05, 1, 1, 1, 10).translate(0, 0, 0.5));
+  const [, bent] = useRope({
+    stateId: 43,
+    points: [
+      [3, 2, 0],
+      [4, 2, 0],
+    ],
+    segments: 10,
+    pinned: "start",
+    render: braid,
+    smoothing: 2,
+    renderRadius: 0.05,
+  });
+  const [, links] = useRope({
+    stateId: 44,
+    points: [
+      [5, 2, 0],
+      [6, 2, 0],
+    ],
+    segments: 10,
+    pinned: "start",
+    render: "none",
+  });
+  const [matrix] = useState(() => new Matrix4());
 
   useFrame(function exerciseRopes() {
     frame.current += 1;
     if (frame.current % 15 === 0) setShown((value) => !value);
-    if (!hanging || !curled) return;
+    if (!hanging || !curled || !bent || !links) return;
+    links.getSegmentMatrix(frame.current % links.segmentCount, matrix);
     hanging.getRotation(frame.current % hanging.segmentCount);
     hanging.length();
     hanging.pin(6, frame.current % 10 < 5);
