@@ -14,9 +14,13 @@ import {
   type Curve,
   type Object3D,
 } from "three";
-import { useBox } from "@/Jolt/useBox";
+import type Jolt from "jolt-physics";
+import { useBox, type UseBoxOptions } from "@/Jolt/useBox";
+import type { BodyApi } from "@/Jolt/internal/useBody";
+import type { RopeAttach } from "@/Jolt/useRope";
 import { useRope, type RopeApi, type UseRopeOptions } from "@/Jolt/useRope";
 import { readRodRotation, strandFromCurve } from "@/Jolt/internal/rodBuild";
+import { CATCH_UP_SPEED } from "@/Jolt/internal/ropeAttach";
 import {
   expectNoAsserts,
   getApi,
@@ -864,6 +868,487 @@ describe("useRope drawing", () => {
     expect(built).toBe(0);
     expect(module.JoltInterface.prototype.sGetFreeMemory()).toBe(free);
     expect(held.ropes.every((api) => !api.isSleeping())).toBe(true);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+});
+
+const crates: (BodyApi<Jolt.BoxShape> | undefined)[] = [];
+
+/** A box and a rope tied to it, in one component as an app would write it. */
+const TiedToCrate = ({
+  slot = 0,
+  crate,
+  tie,
+  ...options
+}: UseRopeOptions & {
+  slot?: number;
+  crate: UseBoxOptions;
+  tie: (body: BodyApi<Jolt.BoxShape> | undefined) => RopeAttach;
+}) => {
+  const [, box] = useBox(crate);
+  useEffect(() => {
+    crates[slot] = box;
+  }, [box, slot]);
+  return <Rope slot={slot} {...options} attach={tie(box)} />;
+};
+
+const Crate = ({ slot, ...options }: UseBoxOptions & { slot: number }) => {
+  const [, box] = useBox(options);
+  useEffect(() => {
+    crates[slot] = box;
+  }, [box, slot]);
+  return null;
+};
+
+const crate = (slot = 0) => {
+  const found = crates[slot];
+  if (!found) throw new Error(`crate ${slot} was never created`);
+  return found;
+};
+
+const pointOn = (body: Jolt.Body, point: [number, number, number]) => {
+  const world = body.GetWorldTransform().MulVec3(new (getApi().Jolt.Vec3)(...point));
+  return new Vector3(world.GetX(), world.GetY(), world.GetZ());
+};
+
+/** Ten segments from (0, 2, 0) along +x for a metre. */
+const reach: UseRopeOptions = {
+  points: [
+    [0, 2, 0],
+    [1, 2, 0],
+  ],
+  segments: 10,
+  iterations: 10,
+  linearDamping: 0.5,
+};
+
+describe("useRope attach", () => {
+  it("keeps a tied end on a moving, turning body every step", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <TiedToCrate
+        {...reach}
+        pinned="start"
+        crate={{ size: [0.5, 0.5, 0.5], position: [1.25, 2, 0], motionType: "kinematic" }}
+        tie={(box) => ({ end: { body: box, point: [-0.25, 0, 0] } })}
+      />,
+      { strict: true },
+    );
+    await step(renderer, 2);
+    crate().setVelocities([0.4, 0.6, -0.5], [0, 1.5, 0.5]);
+
+    const api = getApi();
+    const misses: number[] = [];
+    const stop = api.steps.add("after", function measure() {
+      const end = rope().getVertex(10);
+      misses.push(end.distanceTo(pointOn(crate().body, [-0.25, 0, 0])));
+    });
+    await step(renderer, 120);
+    stop();
+
+    expect(misses.length).toBe(120);
+    expect(Math.max(...misses)).toBeLessThan(2e-3);
+    expect(rope().isPinned(10)).toBe(true);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("holds a hanging weight with pull, and lets it fall without", async () => {
+    held.ropes = [];
+    const hang = (pull: boolean) => (box: BodyApi<Jolt.BoxShape> | undefined): RopeAttach => ({
+      start: { body: null, point: [0, 3, 0] },
+      end: { body: box, point: [0, 0.2, 0] },
+      pull,
+    });
+    const rope1m: UseRopeOptions = {
+      points: [
+        [0, 3, 0],
+        [0, 2, 0],
+      ],
+      segments: 10,
+      iterations: 10,
+    };
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        <TiedToCrate
+          slot={0}
+          {...rope1m}
+          crate={{ size: [0.4, 0.4, 0.4], position: [0, 1.8, 0], mass: 20, motionType: "dynamic" }}
+          tie={hang(true)}
+        />
+        <TiedToCrate
+          slot={1}
+          {...rope1m}
+          position={[2, 0, 0]}
+          crate={{ size: [0.4, 0.4, 0.4], position: [2, 1.8, 0], mass: 20, motionType: "dynamic" }}
+          tie={(box) => ({ ...hang(false)(box), start: { body: null, point: [2, 3, 0] } })}
+        />
+      </>,
+      { strict: true },
+    );
+
+    await step(renderer, 240);
+
+    const held0 = pointOn(crate(0).body, [0, 0.2, 0]);
+    expect(held0.distanceTo(new Vector3(0, 3, 0))).toBeLessThan(1.01);
+    expect(held0.distanceTo(new Vector3(0, 3, 0))).toBeGreaterThan(0.95);
+    expect(crate(1).body.GetPosition().GetY()).toBeLessThan(0.3);
+    expect(rope(0).getVertex(10).distanceTo(held0)).toBeLessThan(2e-3);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("tows a body behind a moving one, and lies slack as they close", async () => {
+    held.ropes = [];
+    const Tow = () => {
+      const [, leader] = useBox({
+        size: [0.5, 0.5, 0.5],
+        position: [2, 0.25, 0],
+        motionType: "kinematic",
+        stateId: 2,
+      });
+      const [, towed] = useBox({
+        size: [0.5, 0.5, 0.5],
+        position: [0, 0.25, 0],
+        material: { friction: 0.2 },
+        motionType: "dynamic",
+        stateId: 3,
+      });
+      useEffect(() => {
+        crates[0] = leader;
+        crates[1] = towed;
+      }, [leader, towed]);
+      return (
+        <Rope
+          points={[
+            [0.25, 0.4, 0],
+            [1.75, 0.4, 0],
+          ]}
+          segments={12}
+          radius={0.03}
+          iterations={10}
+          attach={{
+            start: { body: towed, point: [0.25, 0.15, 0] },
+            end: { body: leader, point: [-0.25, 0.15, 0] },
+          }}
+        />
+      );
+    };
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        <Tow />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 30);
+
+    crate(0).setLinearVelocity([2, 0, 0]);
+    await step(renderer, 180);
+
+    const gap = () =>
+      pointOn(crate(0).body, [-0.25, 0.15, 0]).distanceTo(pointOn(crate(1).body, [0.25, 0.15, 0]));
+    const length = rope().restLength;
+    expect(crate(1).body.GetLinearVelocity().GetX()).toBeCloseTo(2, 1);
+    expect(gap()).toBeLessThan(length * 1.01);
+    expect(gap()).toBeGreaterThan(length * 0.95);
+
+    crate(0).setLinearVelocity([-1, 0, 0]);
+    await step(renderer, 30);
+    crate(0).setLinearVelocity([0, 0, 0]);
+    await step(renderer, 60);
+
+    expect(gap()).toBeLessThan(length * 0.9);
+    const lowest = Math.min(...vertices(rope()).map((point) => point.y));
+    expect(lowest).toBeLessThan(0.3);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("swings at a tied end even with clamp", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <Rope
+        {...reach}
+        bendCompliance={1e-5}
+        clamp
+        attach={{ start: { body: null, point: [0, 2, 0] } }}
+      />,
+      { strict: true },
+    );
+
+    await step(renderer, 600);
+
+    expect(rope().getVertex(10).y).toBeLessThan(1.2);
+    expect(rope().getVertex(0).distanceTo(new Vector3(0, 2, 0))).toBeLessThan(1e-5);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("follows a change of body, waits on undefined, and lets go of one that leaves", async () => {
+    held.ropes = [];
+    const Scene = ({ target, show }: { target: 0 | 1 | "none"; show: boolean }) => {
+      const [, first] = useBox({
+        size: [0.5, 0.5, 0.5],
+        position: [1, 2, 0],
+        motionType: "kinematic",
+      });
+      useEffect(() => {
+        crates[0] = first;
+      }, [first]);
+      const body = target === "none" ? undefined : target === 0 ? first : crates[1];
+      return (
+        <>
+          {show && (
+            <Crate slot={1} size={[0.5, 0.5, 0.5]} position={[0, 2, 1]} motionType="kinematic" />
+          )}
+          <Rope {...reach} pinned="start" attach={{ end: { body, point: [0, 0.25, 0] } }} />
+        </>
+      );
+    };
+    const renderer = await renderPhysics(<Scene target={0} show />, { strict: true });
+    await step(renderer, 10);
+    expect(rope().getVertex(10).distanceTo(new Vector3(1, 2.25, 0))).toBeLessThan(1e-3);
+
+    // 1.4 m to the other crate: crossed at the catch-up speed, not in one step.
+    const strides: number[] = [];
+    const last = rope().getVertex(10);
+    const stopMeasuring = getApi().steps.add("after", function measureStride() {
+      const now = rope().getVertex(10);
+      strides.push(now.distanceTo(last));
+      last.copy(now);
+    });
+    await updatePhysics(renderer, <Scene target={1} show />, { strict: true });
+    await step(renderer, 20);
+    stopMeasuring();
+    expect(Math.max(...strides)).toBeLessThan((CATCH_UP_SPEED / 60) * 1.001);
+    expect(strides.filter((stride) => stride > 0.1).length).toBeGreaterThan(5);
+    expect(rope().getVertex(10).distanceTo(new Vector3(0, 2.25, 1))).toBeLessThan(1e-3);
+
+    await updatePhysics(renderer, <Scene target="none" show />, { strict: true });
+    crate(1).setLinearVelocity([0, 1, 0]);
+    await step(renderer, 10);
+    expect(rope().getVertex(10).distanceTo(new Vector3(0, 2.25, 1))).toBeLessThan(1e-3);
+
+    await updatePhysics(renderer, <Scene target={1} show />, { strict: true });
+    await step(renderer, 10);
+    const moving = rope().getVertex(10);
+    expect(moving.y).toBeGreaterThan(2.3);
+
+    // The rope still names the crate after it unmounts: the end lets go where it is.
+    await updatePhysics(renderer, <Scene target={1} show={false} />, { strict: true });
+    const left = rope().getVertex(10);
+    await step(renderer, 30);
+    expect(rope().getVertex(10).distanceTo(left)).toBeLessThan(0.05);
+    expect(rope().isPinned(10)).toBe(true);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("sleeps with the body it is tied to, and wakes when the body moves", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        <TiedToCrate
+          points={[
+            [0, 1, 0],
+            [1.2, 0.8, 0],
+          ]}
+          segments={8}
+          iterations={10}
+          linearDamping={0.5}
+          crate={{ size: [0.4, 0.4, 0.4], position: [1.2, 0.2, 0], motionType: "dynamic" }}
+          tie={(box) => ({
+            // Off the crate, so only the tie can wake the rope.
+            start: { body: null, point: [0, 1, 0] },
+            end: { body: box, point: [0, 0.6, 0] },
+          })}
+        />
+      </>,
+      { strict: true },
+    );
+
+    await step(renderer, 600);
+    expect(crate().isSleeping()).toBe(true);
+    expect(rope().isSleeping()).toBe(true);
+
+    crate().setLinearVelocity([0, 0, 1]);
+    await step(renderer, 2);
+    expect(rope().isSleeping()).toBe(false);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("pulls a sleeping body it is newly tied to", async () => {
+    held.ropes = [];
+    const anchor: [number, number, number] = [0, 1.6, 0];
+    const Grapple = ({ hooked }: { hooked: boolean }) => {
+      const [, box] = useBox({
+        size: [0.4, 0.4, 0.4],
+        position: [0.6, 0.2, 0],
+        motionType: "dynamic",
+      });
+      useEffect(() => {
+        crates[0] = box;
+      }, [box]);
+      return (
+        <Rope
+          {...reach}
+          points={[anchor, [0, 0.6, 0]]}
+          attach={{
+            start: { body: null, point: anchor },
+            end: hooked ? { body: box, point: [0, 0.2, 0] } : { body: null, point: [0, 0.6, 0] },
+          }}
+        />
+      );
+    };
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        <Grapple hooked={false} />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 120);
+    expect(crate().isSleeping()).toBe(true);
+    // 1.34 m off on a 1 m rope: only the pull can close it.
+    expect(pointOn(crate().body, [0, 0.2, 0]).distanceTo(new Vector3(...anchor))).toBeGreaterThan(1.3);
+
+    await updatePhysics(
+      renderer,
+      <>
+        <Floor />
+        <Grapple hooked />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 240);
+
+    const top = pointOn(crate().body, [0, 0.2, 0]);
+    expect(top.distanceTo(new Vector3(...anchor))).toBeLessThan(rope().restLength * 1.01);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("switches its pull off while a tied body is out of the world", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        <TiedToCrate
+          {...reach}
+          crate={{ size: [0.4, 0.4, 0.4], position: [1.2, 2, 0], motionType: "dynamic" }}
+          tie={(box) => ({
+            start: { body: null, point: [0, 2, 0] },
+            end: { body: box, point: [-0.2, 0, 0] },
+          })}
+        />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 5);
+    const limit = getApi()
+      .constraints.attached()
+      .find((entry) => entry.hook === "useRope")!.constraint;
+    expect(limit.GetEnabled()).toBe(true);
+
+    crate().kill();
+    await step(renderer, 1);
+    expect(limit.GetEnabled()).toBe(false);
+    const left = rope().getVertex(10);
+    await step(renderer, 10);
+    expect(rope().getVertex(10).distanceTo(left)).toBeLessThan(1e-5);
+
+    crate().revive();
+    await step(renderer, 1);
+    expect(limit.GetEnabled()).toBe(true);
+    await step(renderer, 5);
+    // The tie carries the body's velocity, not what gravity adds within the step: g·dt² behind.
+    expect(rope().getVertex(10).distanceTo(pointOn(crate().body, [-0.2, 0, 0]))).toBeLessThan(4e-3);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("lets an end go to swing free, ties a free end later, and leaves a pinned end pinned", async () => {
+    held.ropes = [];
+    const Hoist = ({ tied }: { tied: boolean }) => {
+      const [, box] = useBox({
+        size: [0.4, 0.4, 0.4],
+        position: [1.4, 2, 0],
+        motionType: "kinematic",
+      });
+      useEffect(() => {
+        crates[0] = box;
+      }, [box]);
+      const tie = tied ? { body: box, point: [-0.2, 0, 0] as [number, number, number] } : undefined;
+      return (
+        <>
+          <Rope slot={0} {...reach} attach={{ start: { body: null, point: [0, 2, 0] }, end: tie }} />
+          <Rope slot={1} {...reach} position={[0, 0, 1]} pinned="end" attach={{ end: tie && { body: null, point: [1, 2, 1] } }} />
+        </>
+      );
+    };
+    const renderer = await renderPhysics(<Hoist tied={false} />, { strict: true });
+    await step(renderer, 30);
+    expect(rope(0).isPinned(10)).toBe(false);
+    expect(rope(0).getVertex(10).y).toBeLessThan(1.9);
+
+    await updatePhysics(renderer, <Hoist tied />, { strict: true });
+    await step(renderer, 30);
+    expect(rope(0).isPinned(10)).toBe(true);
+    expect(rope(0).getVertex(10).distanceTo(new Vector3(1.2, 2, 0))).toBeLessThan(1e-3);
+
+    await updatePhysics(renderer, <Hoist tied={false} />, { strict: true });
+    await step(renderer, 60);
+    expect(rope(0).isPinned(10)).toBe(false);
+    expect(rope(0).getVertex(10).y).toBeLessThan(1.5);
+    expect(rope(1).isPinned(10)).toBe(true);
+    expect(rope(1).getVertex(10).distanceTo(new Vector3(1, 2, 1))).toBeLessThan(1e-5);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("replays a tied rope and its pull to the same bytes", async () => {
+    held.ropes = [];
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        <TiedToCrate
+          {...reach}
+          stateId={4}
+          crate={{ size: [0.4, 0.4, 0.4], position: [1.2, 2, 0], motionType: "dynamic", stateId: 5 }}
+          tie={(box) => ({
+            start: { body: null, point: [0, 2, 0] },
+            end: { body: box, point: [-0.2, 0, 0] },
+            stateId: 1,
+          })}
+        />
+      </>,
+      { strict: true },
+    );
+
+    await step(renderer, 20);
+    const api = getApi();
+    const start = api.saveState();
+    await step(renderer, 60);
+    const first = api.saveState();
+
+    api.restoreState(start);
+    await step(renderer, 60);
+    expect(api.saveState()).toEqual(first);
 
     expectNoAsserts();
     await unmount(renderer);

@@ -1090,10 +1090,12 @@ return (
 );
 ```
 
-Read at mount: `points` (relative to `position`) or `curve` (a three.js `Curve<Vector3>`), `segments` (resamples `points` into equal segments; `16` for a `curve`), `position`, `pinned` (`"start"` · `"end"` · `"both"` · vertex indices), `clamp`, `curl`, `stretchCompliance` (`0`), `bendCompliance` (`0.01`), `mass` (total; 1 kg a vertex by default), `lra` (`"none"` · `"euclidean"` · `"geodesic"`), `lraMaxDistanceMultiplier`, `render` (`"tube"` · `"ribbon"` · `"line"` · `"none"` · a `BufferGeometry`), `radialSegments` (`8`), `smoothing` (`0`), `stateId`, `maxLinearVelocity`, `allowSleeping`, `userData`, `layer`, `group`, `mask`, `collisionGroup`, `enabled`, `debug`, `settingsOverride(shared, creation)`. Live: `radius` (`0.02`), `renderRadius`, `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`), `floats`, `onEnterWater`, `onExitWater`.
+Read at mount: `points` (relative to `position`) or `curve` (a three.js `Curve<Vector3>`), `segments` (resamples `points` into equal segments; `16` for a `curve`), `position`, `pinned` (`"start"` · `"end"` · `"both"` · vertex indices), `clamp`, `curl`, `stretchCompliance` (`0`), `bendCompliance` (`0.01`), `mass` (total; 1 kg a vertex by default), `lra` (`"none"` · `"euclidean"` · `"geodesic"`), `lraMaxDistanceMultiplier`, `render` (`"tube"` · `"ribbon"` · `"line"` · `"none"` · a `BufferGeometry`), `radialSegments` (`8`), `smoothing` (`0`), `stateId`, `maxLinearVelocity`, `allowSleeping`, `userData`, `layer`, `group`, `mask`, `collisionGroup`, `enabled`, `debug`, `settingsOverride(shared, creation)`. Live: `attach`, `radius` (`0.02`), `renderRadius`, `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`), `floats`, `onEnterWater`, `onExitWater`.
 
 The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `segmentCount`, `restLength`, `length()`, `getRotation(segment, target?)`, `getSegmentMatrix(segment, target?)`, and the soft-body members `setEnabled`, `applyForce`, `applyImpulse`, `setLinearVelocity`, `setPosition`, `wake`, `sleep`, `isSleeping`, `getVertex`, `setVertex`, `setVertexVelocity`, `pin`, `isPinned`, `setWind`, `saveState`, `restoreState`.
 
+- **Tying an end:** `attach: { start?, end? }` takes `{ body, point? }` for each end: a body hook's api or a `Jolt.Body` (a car's `carBody`), with `point` in the body's own space. `body: null` ties the end to `point` in the world; `undefined` waits for a body not mounted yet, holding the end where it is. Before every step the end is put on its point, carrying the body's velocity, and an end tied at mount swings there even with `clamp`. A newly tied end, or one whose body was teleported, travels there at up to 8 m/s rather than jumping, so the rope is not whipped after it. `attach` is live: leave an end out and it lets go, getting its mass back to swing free (unless `pinned` holds it); tie a free end later and it is pinned and travels to its point. A body that leaves the world lets go, leaving the end where it was.
+- **Pulling:** a tied end has no mass, so the rope alone only follows. With both ends tied, `attach.pull` (default on) adds a distance limit at the rope's length between the two points, which tows a car or holds a weight; `attach.stateId` names it in `saveState`. It runs straight between the points, so for a rope over a wheel set `pull: false` and carry the load with `usePulleyConstraint`. To hang a body from a fixed point, tie that end to the world rather than pinning it. Tie to a body within the rope's length: one farther off is yanked in. A rope weighs 1 kg a vertex unless given a `mass`, enough to shove a light body it is dragged against.
 - **A pinned end swings freely** about its pin. `clamp` holds it in the direction it was built with instead, as a fitting holds a cable.
 - **Two stiffnesses, not three.** `stretchCompliance` covers stretch and shear, `bendCompliance` bend and twist: Jolt has one value for each pair. `0.01` hangs like rope, `1e-5` holds its shape like cable.
 - **`curl`** makes the authored shape the rest shape, so a pre-curled strand springs back to it. Off, the rest shape is straight.
@@ -1694,7 +1696,7 @@ pnpm install
 pnpm dev
 ```
 
-76 scenes in seven categories, one per hook or feature:
+78 scenes in seven categories, one per hook or feature:
 
 | Category         | Covers                                                                                             |
 | ---------------- | -------------------------------------------------------------------------------------------------- |
@@ -1704,7 +1706,7 @@ pnpm dev
 | **Constraints**  | all 12 constraint hooks · motors · springs · breaking joints · rope built from chained distance joints · coaster and lift · gear train, rack, pulley · crane, turret, drawbridge |
 | **Queries**      | closest hit · any hit · all hits · shape cast · shape overlap + broadphase · point query             |
 | **Events**       | `useBodyContacts` · `useContactListener` · `useSensor` · contact force                             |
-| **Systems**      | character · gravity in any direction, with a ragdoll that gets up on any wall · character contacts · water · cloth · rope · car · tank · motorcycle · ragdoll · ragdoll character · ragdoll fit · interpolation · step callbacks · debug rendering · stress test · instancing · manual stepping · save & restore · rollback · breakable objects |
+| **Systems**      | character · gravity in any direction, with a ragdoll that gets up on any wall · character contacts · water · cloth · rope · rope ties: a pulley and a crane · tow cable between two cars · car · tank · motorcycle · ragdoll · ragdoll character · ragdoll fit · interpolation · step callbacks · debug rendering · stress test · instancing · manual stepping · save & restore · rollback · breakable objects |
 
 Toolbar toggles for `<PhysicsDebug />`, `<Physics debug>`, `paused`, `interpolate`, and a `1/60` · `1/30` · `1/15` · `vary` timestep switch, so the scenes that exist to show a difference can actually show it.
 

@@ -8,6 +8,7 @@
 - `render` on `useRope`: `api.geometry` is a `"tube"` (default) turned by each segment's frame, with `radialSegments`; a camera-facing `"ribbon"`; `"line"` segments; your own `BufferGeometry`, modelled along +Z and bent along the rope; or `"none"`. Interpolated, rewritten in place, nothing uploaded while the rope sleeps. A tube or ribbon has normals and a `uv` with v in metres along the rope. `StrandRender` is exported.
 - `smoothing` (points drawn between vertices, on a curve through them) and `renderRadius` (draw thickness apart from the collision `radius`) on `useRope`.
 - `getSegmentMatrix(segment, target?)` on the rope api: a segment's interpolated world transform, for an `InstancedMesh` of links or beads.
+- `attach: { start?, end?, pull?, stateId? }` on `useRope` ties either end to a body (a body hook's api or a `Jolt.Body`) or to a point in the world; live, so an end can be retargeted, let go to swing free, or tied later. With both ends tied, `pull` adds a distance limit at the rope's length so the rope tows and holds. `RopeAttach`, `RopeAttachment` and `AttachBody` are exported.
 - `SoftBodyBaseApi` and `SoftBodyBodyOptions`: what `useSoftBody` and `useRope` share, exported.
 - `debugColors.rope`.
 
@@ -18,6 +19,8 @@
 ### Demo
 
 - Systems › Rope: a catenary between two posts, a hinged rope beside a clamped cable, and a strand with `curl` beside one without, drawn as striped tubes, ribbons or lines; an instanced chain and a modelled braid bent along its rope.
+- Systems › Rope ties: two weights over a wheel, the rope following and a pulley constraint carrying them; a crane whose hoist, tied to a kinematic boom, ties to the crate you click and lifts it.
+- Systems › Tow cable: drive one car and tow another on a rope tied to both.
 - Systems › Gravity: the ragdoll mannequin joins the room. It goes limp when gravity turns, falls to the new floor and gets up on it. Systems › Gravity tunnel is gone.
 
 ## 0.5.0

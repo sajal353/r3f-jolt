@@ -70,6 +70,8 @@ import { Motorcycle } from "./systems/Motorcycle";
 import { Water } from "./systems/Water";
 import { Cloth } from "./systems/Cloth";
 import { RopeScene } from "./systems/Rope";
+import { RopeTies } from "./systems/RopeTies";
+import { TowCable } from "./systems/TowCable";
 import { RagdollScene } from "./systems/Ragdoll";
 import { RagdollFitScene } from "./systems/RagdollFit";
 import { RagdollCharacterScene } from "./systems/RagdollCharacter";
@@ -919,6 +921,34 @@ export const categories: Category[] = [
             shows a tube&apos;s twist, ribbons face the camera. Far right, links
             placed by <code>getSegmentMatrix</code> and a modelled braid passed
             as <code>render</code>.
+          </>
+        ),
+      },
+      {
+        name: "Rope ties",
+        Component: RopeTies,
+        hook: "useRope",
+        hint: (
+          <>
+            <code>attach</code> ties a rope&apos;s ends to bodies. Left, the rope
+            only follows two weights over a wheel (<code>pull: false</code>) and a{" "}
+            <code>usePulleyConstraint</code> carries them; tug either. Right, the hoist is tied to a kinematic
+            boom; <b>click</b> a crate to tie the free end to it, then lift:
+            with both ends tied, a distance limit at the rope&apos;s length
+            does the pulling. Let go and the end swings free.
+          </>
+        ),
+      },
+      {
+        name: "Tow cable",
+        Component: TowCable,
+        hook: "useRope",
+        hint: (
+          <>
+            <code>WASD</code> to drive the red car, <code>R</code> to reset. A
+            rope tied to both cars&apos; <code>carBody</code> tows the blue one:
+            with both ends tied, a distance limit at the rope&apos;s length does
+            the pulling, and the rope goes slack as the cars close.
           </>
         ),
       },

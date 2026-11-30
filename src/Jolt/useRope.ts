@@ -10,6 +10,7 @@ import {
   type Curve,
   type Object3D,
 } from "three";
+import type Jolt from "jolt-physics";
 import { useJolt } from "./useJolt";
 import {
   createRodSettings,
@@ -53,7 +54,18 @@ import {
   DEBUG_RENDER_ORDER,
 } from "./internal/debugMaterial";
 import { useWaterBody } from "./internal/useBody";
-import type { Vec3Tuple } from "./types";
+import { useConstraint, type ConstraintBuild } from "./internal/useConstraint";
+import {
+  attachPointInWorld,
+  createRopeTies,
+  resolveAttachBody,
+  tiedAtMount,
+  type RopeAttach,
+  type TieTarget,
+} from "./internal/ropeAttach";
+import type { JoltModule, Temps, Vec3Tuple } from "./types";
+
+export type { RopeAttach, RopeAttachment, AttachBody } from "./internal/ropeAttach";
 
 export type RopePin = "start" | "end" | "both" | readonly number[];
 
@@ -80,9 +92,12 @@ export interface UseRopeOptions extends Omit<SoftBodyBodyOptions, "vertexRadius"
   pinned?: RopePin;
   /**
    * A pinned end keeps the direction it was built with, as a cable held in
-   * a fitting does. Off, it swings freely about the pin.
+   * a fitting does. Off, it swings freely about the pin. An end tied at
+   * mount always swings.
    */
   clamp?: boolean;
+  /** Ties an end to a body, or to a point in the world, before every step. Live. */
+  attach?: RopeAttach;
   /**
    * The authored shape is the rest shape, so a curled strand springs back to
    * its curl. Off, the rest shape is straight.
@@ -176,6 +191,13 @@ const pinFlags = (strands: RodStrands, pinned: RopePin | undefined) => {
   return flags;
 };
 
+/** Pinned ends clamp when asked; ends tied at mount never do. */
+const clampFlags = (pinned: Uint8Array, clamp: boolean, tied: readonly number[]) => {
+  const flags = clamp ? pinned.slice() : new Uint8Array(pinned.length);
+  for (const vertex of tied) flags[vertex] = 0;
+  return flags;
+};
+
 const wholeNumber = (name: string, value: number, least: number) => {
   if (!Number.isInteger(value) || value < least) {
     throw new Error(
@@ -239,6 +261,51 @@ const drawRope = (inner: RopeInternals, moved: boolean, radius: number, camera: 
   drawnFor.radius = radius;
 };
 
+const ORIGIN: Vec3Tuple = [0, 0, 0];
+
+/** What the ends are tied to now, and how long the rope is. */
+interface PullTargets {
+  start: TieTarget;
+  end: TieTarget;
+  length: number;
+}
+
+/**
+ * The limit that lets a rope pull: built when both tied bodies are there, from
+ * where their points are then, at the rope's length.
+ */
+const createPullLimit = (api: ReturnType<typeof useJolt>) => {
+  const targets: PullTargets = {
+    start: { body: undefined, point: ORIGIN },
+    end: { body: undefined, point: ORIGIN },
+    length: 0,
+  };
+  const build: ConstraintBuild<Jolt.DistanceConstraint, object> = {
+    hook: "useRope",
+    settings: (jolt: JoltModule, temps: Temps) => {
+      const { start, end, length } = targets;
+      const settings = new jolt.DistanceConstraintSettings();
+      settings.mSpace = jolt.EConstraintSpace_WorldSpace;
+      settings.mPoint1 = temps.rvec3(attachPointInWorld(api, start.body ?? null, start.point));
+      settings.mPoint2 = temps.rvec3(attachPointInWorld(api, end.body ?? null, end.point));
+      settings.mMinDistance = 0;
+      settings.mMaxDistance = length;
+      return settings;
+    },
+    cast: (constraint, jolt) => jolt.castObject(constraint, jolt.DistanceConstraint),
+  };
+  return {
+    build,
+    setLength: (length: number) => {
+      targets.length = length;
+    },
+    aim: (start: TieTarget, end: TieTarget) => {
+      targets.start = start;
+      targets.end = end;
+    },
+  };
+};
+
 /**
  * A Cosserat rod: each segment carries an orientation, so unlike a chain of
  * distance constraints a rope resists twisting and has a frame to draw along.
@@ -258,6 +325,9 @@ export const useRope = (options: UseRopeOptions) => {
   const [mount] = useState(() => options);
 
   const internals = useRef<RopeInternals | null>(null);
+  const tiesRef = useRef<ReturnType<typeof createRopeTies> | null>(null);
+  const tieRope = useRef<(() => ReturnType<typeof createRopeTies>) | null>(null);
+  const [pull] = useState(() => createPullLimit(api));
 
   useEffect(() => {
     const jolt = api.Jolt;
@@ -276,14 +346,18 @@ export const useRope = (options: UseRopeOptions) => {
     );
     const smoothing = wholeNumber("smoothing", options.smoothing ?? 0, 0);
     const strands = packStrands([strandOf(options)], "useRope");
+    const userPinned = pinFlags(strands, options.pinned);
+    const pinned = userPinned.slice();
+    const tied = tiedAtMount(options.attach, pinned.length);
+    for (const vertex of tied) pinned[vertex] = 1;
     const { shared, topology } = createRodSettings(
       jolt,
       strands,
       {
         stretchCompliance: options.stretchCompliance ?? 0,
         bendCompliance: options.bendCompliance ?? DEFAULT_BEND_COMPLIANCE,
-        pinned: pinFlags(strands, options.pinned),
-        clamp: options.clamp ?? false,
+        pinned,
+        clamped: clampFlags(pinned, options.clamp ?? false, tied),
         curl: options.curl ?? false,
         mass: options.mass,
         lra: options.lra ?? "none",
@@ -307,6 +381,18 @@ export const useRope = (options: UseRopeOptions) => {
 
     const frames = createRodFrames(jolt, motion, topology.rodOf);
     tracker.follow(frames);
+    const last = pinned.length - 1;
+    // Built on the first tie, so a rope never tied adds nothing to the step.
+    tieRope.current = () =>
+      createRopeTies(
+        api,
+        handle,
+        {
+          start: { vertex: 0, pinned: userPinned[0] === 1 },
+          end: { vertex: last, pinned: userPinned[last] === 1 },
+        },
+        topology.freeInverseMass,
+      );
     const middle = new Vector3();
     const turn = new Quaternion();
     const unit = new Vector3(1, 1, 1);
@@ -385,6 +471,7 @@ export const useRope = (options: UseRopeOptions) => {
       },
     };
 
+    pull.setLength(published.restLength);
     const result = published as RopeApi;
     Object.defineProperty(result, "debugMesh", {
       get: () => debugView.current,
@@ -407,6 +494,9 @@ export const useRope = (options: UseRopeOptions) => {
 
     return () => {
       handle.retire();
+      tiesRef.current?.release();
+      tiesRef.current = null;
+      tieRope.current = null;
       unsubscribeAir();
       setRopeApi(undefined);
       internals.current = null;
@@ -417,13 +507,60 @@ export const useRope = (options: UseRopeOptions) => {
 
       handle.destroy();
     };
-  }, [api, mount, scene, air]);
+  }, [api, mount, scene, air, pull]);
 
   useEffect(
     function trackRadius() {
       radiusRef.current = radius;
     },
     [radius],
+  );
+
+  const { start, end } = options.attach ?? {};
+  const startBody = resolveAttachBody(start?.body);
+  const endBody = resolveAttachBody(end?.body);
+  const startTied = start !== undefined;
+  const endTied = end !== undefined;
+  const [sx, sy, sz] = start?.point ?? ORIGIN;
+  const [ex, ey, ez] = end?.point ?? ORIGIN;
+
+  useEffect(
+    function retieEnds() {
+      const startTarget: TieTarget | null = startTied
+        ? { body: startBody, point: [sx, sy, sz] }
+        : null;
+      const endTarget: TieTarget | null = endTied ? { body: endBody, point: [ex, ey, ez] } : null;
+      if (startTarget && endTarget) pull.aim(startTarget, endTarget);
+      if (!tiesRef.current && (startTarget || endTarget)) {
+        tiesRef.current = tieRope.current?.() ?? null;
+      }
+      tiesRef.current?.retie("start", startTarget);
+      tiesRef.current?.retie("end", endTarget);
+    },
+    [pull, ropeApi, startTied, endTied, startBody, endBody, sx, sy, sz, ex, ey, ez],
+  );
+
+  const pulls =
+    mount.attach?.pull !== false &&
+    startTied &&
+    endTied &&
+    startBody !== undefined &&
+    endBody !== undefined &&
+    startBody !== endBody &&
+    ropeApi !== undefined;
+  const [pullApi] = useConstraint(
+    pulls ? startBody : undefined,
+    pulls ? endBody : undefined,
+    { stateId: mount.attach?.stateId },
+    pull.build,
+  );
+  useEffect(
+    function holdPull() {
+      tiesRef.current?.holdPull(pullApi?.constraint ?? null);
+      // A new limit on a sleeping body would wait for something else to wake it.
+      pullApi?.activate();
+    },
+    [ropeApi, pullApi],
   );
 
   useLiveSoftBodyOptions(api, ropeApi, { ...options, vertexRadius: radius });

@@ -81,6 +81,9 @@ export {
   type UseRopeOptions,
   type RopeApi,
   type RopePin,
+  type RopeAttach,
+  type RopeAttachment,
+  type AttachBody,
 } from "@/Jolt/useRope";
 export type { StrandRender } from "@/Jolt/internal/strandGeometry";
 export { useSoftBodyContactListener } from "@/Jolt/useSoftBodyContactListener";

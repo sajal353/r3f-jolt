@@ -1077,6 +1077,72 @@ const Tether = () => {
   return null;
 };
 
+type Crate = ReturnType<typeof useBox>[1];
+
+const TowedCrate = ({ onReady }: { onReady: (crate: Crate) => void }) => {
+  const [, crate] = useBox({ size: [0.4, 0.4, 0.4], position: [3, 1, 3], motionType: "dynamic" });
+  useEffect(() => {
+    onReady(crate);
+    return () => onReady(undefined);
+  }, [crate, onReady]);
+  return null;
+};
+
+const TowingRope = ({ crate }: { crate: Crate }) => {
+  useRope({
+    points: [
+      [0, 2, 3],
+      [3, 1.2, 3],
+    ],
+    segments: 10,
+    attach: { start: { body: null, point: [0, 2, 3] }, end: { body: crate, point: [0, 0.2, 0] } },
+  });
+  return null;
+};
+
+/**
+ * Tied ropes torn down rope first (phase 1), body first (phase 3) and both at
+ * once (unmount), retied to a body that comes back, and switched between bodies.
+ */
+const TiedRopes = () => {
+  const frame = useRef(0);
+  const [phase, setPhase] = useState(0);
+  const [towed, setTowed] = useState<Crate>();
+  const [, carried] = useBox({ size: [0.4, 0.4, 0.4], position: [-3, 1, 3], motionType: "dynamic" });
+  const [, leader] = useBox({
+    size: [0.4, 0.4, 0.4],
+    position: [-1, 1, 3],
+    motionType: "kinematic",
+    stateId: 45,
+  });
+  useRope({
+    stateId: 46,
+    points: [
+      [-1, 1.2, 3],
+      [-1, 2, 3],
+    ],
+    segments: 6,
+    attach: {
+      start: { body: phase % 4 === 1 ? towed : leader, point: [0, 0.2, 0] },
+      end: { body: carried, point: [0, 0.2, 0] },
+      stateId: 47,
+    },
+  });
+
+  useFrame(function exerciseTies() {
+    frame.current += 1;
+    leader?.setLinearVelocity([Math.sin(frame.current / 10), 0, 0]);
+    if (frame.current % 12 === 0) setPhase((value) => value + 1);
+  });
+
+  return (
+    <>
+      {phase % 4 !== 3 && <TowedCrate onReady={setTowed} />}
+      {phase % 4 !== 1 && <TowingRope crate={towed} />}
+    </>
+  );
+};
+
 const cycles = async (element: React.ReactElement, frames: number) => {
   const module = await loadDebugModule();
 
@@ -1135,6 +1201,12 @@ describe("mount/unmount leak checks", () => {
 
   it("useRope, its tethers, wind, water, debug and each way of drawing leave the heap flat across cycles", async () => {
     const { baseline, after } = await cycles(<Ropes />, 80);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("ropes tied to bodies leave the heap flat, whichever goes first", async () => {
+    const { baseline, after } = await cycles(<TiedRopes />, 100);
     expect(after).toBe(baseline);
     expectNoAsserts();
   });

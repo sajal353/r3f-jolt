@@ -16,8 +16,8 @@ export interface RodBuildOptions {
   bendCompliance: number;
   /** One flag per vertex. */
   pinned: Uint8Array;
-  /** Keep Jolt's fixed direction at a pinned vertex rather than a hinge. */
-  clamp: boolean;
+  /** One flag per vertex: a pinned vertex flagged keeps Jolt's fixed direction rather than a hinge. */
+  clamped: Uint8Array;
   /** The authored shape is the rest shape; off, the rest shape is straight. */
   curl: boolean;
   mass?: number;
@@ -38,6 +38,8 @@ export interface RodTopology {
   rodOf: Uint32Array;
   /** One over how many segments meet at each vertex. */
   segmentShare: Float32Array;
+  /** What a free vertex was built with, for one pinned and let go later. */
+  freeInverseMass: number;
 }
 
 const fail = (hook: string, message: string): never => {
@@ -268,11 +270,14 @@ const freePinnedRods = (
   shared: Jolt.SoftBodySharedSettings,
   segmentStart: Uint32Array,
   pinned: Uint8Array,
+  clamped: Uint8Array,
   inverseMass: number,
 ) => {
   const rods = shared.mRodStretchShearConstraints;
   segmentStart.forEach(function freeRod(vertex, segment) {
     if (pinned[vertex] === pinned[vertex + 1]) return;
+    const pin = pinned[vertex] ? vertex : vertex + 1;
+    if (clamped[pin]) return;
     rods.at(segment).mInvMass = inverseMass;
   });
 };
@@ -336,14 +341,13 @@ export const createRodSettings = (
   addTethers(jolt, shared, strands, options.pinned, options);
 
   shared.CalculateRodProperties();
-  if (!options.clamp) {
-    freePinnedRods(shared, segmentStart, options.pinned, inverseMass);
-  }
+  freePinnedRods(shared, segmentStart, options.pinned, options.clamped, inverseMass);
   if (!options.curl) straighten(jolt, shared);
 
   shared.Optimize();
 
   const topology: RodTopology = {
+    freeInverseMass: inverseMass,
     vertexCount,
     segmentCount,
     segmentStart,

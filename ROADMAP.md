@@ -271,7 +271,7 @@ Verified: `Body.ApplyBuoyancyImpulse` and `BodyInterface.ApplyBuoyancyImpulse(bo
 - [x] `useRope` from a polyline: one `RodStretchShear` per segment, one `RodBendTwist` per adjacent pair, then `CalculateRodProperties()`. **Amended:** one hook, no `useCable` — a cable is a rope with stiff bend/twist compliance
 - [x] Stretch, shear and bend/twist compliance exposed separately — they are independent constraints, and tuning them as one is what makes rope feel wrong. **Amended:** two values, not three. Jolt has one compliance per rod constraint, so stretch and shear share `stretchCompliance` and bend and twist share `bendCompliance`
 - [x] Pin either or both ends via `mInvMass = 0`. **Amended:** Jolt gives a segment touching a pinned vertex no mass and never turns it, so a pinned end would keep its direction. The hook gives that segment its mass back, so a pinned end swings; `clamp` keeps the fixed direction
-- [ ] Attach an end to a rigid body, for grapples, tow ropes and pulleys
+- [x] Attach an end to a rigid body, for grapples, tow ropes and pulleys. **Amended:** an end has no mass and cannot pull, so with both ends tied a distance limit at the rope's length does the pulling. It runs straight between the ends, so a rope over a wheel leaves the load to `usePulleyConstraint`
 - [x] Set `mOmega0` from the rest geometry so a pre-curled strand relaxes to its authored curl. **Amended:** `CalculateRodProperties` fills it; `curl` keeps it, and without it the rest shape is straight
 
 ### Hair
