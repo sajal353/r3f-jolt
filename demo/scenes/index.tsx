@@ -906,7 +906,9 @@ export const categories: Category[] = [
             <code>wind</code>, the curtain hangs from a rail on geodesic{" "}
             <code>lra</code> tethers, the tablecloth drapes with a{" "}
             <code>vertexRadius</code>, and the beach ball and jelly hold their
-            shape with <code>pressure</code>.
+            shape with <code>pressure</code>. The napkin rests on the jelly
+            because both share a <code>selfCollision</code> group; turn it off
+            and it falls through.
           </>
         ),
       },

@@ -28,6 +28,7 @@ import {
   type SoftBodyBodyOptions,
   type SoftBodyHandle,
 } from "./internal/softBodyLifecycle";
+import { checkSelfCollision, faceEdges, joinSelfCollision } from "./internal/softCollision";
 import {
   bindSkin,
   createSkinDriver,
@@ -333,6 +334,7 @@ export const useSoftBody = (
     const { weld = 1e-4, pressure, facesDoubleSided } = options;
 
     requireRoomForBody(api.physicsSystem);
+    checkSelfCollision(options.selfCollision, "useSoftBody");
 
     const topology = weldGeometry(source, weld);
     const binding = options.skin
@@ -436,6 +438,15 @@ export const useSoftBody = (
     });
 
     const unsubscribeWind = addAirPass(api, handle, air, blowWind);
+    const leaveCollision = options.selfCollision
+      ? joinSelfCollision(
+          api,
+          handle,
+          options.selfCollision,
+          topology.positions,
+          faceEdges(topology.faces),
+        )
+      : null;
 
     const tempAllocator = api.joltInterface.GetTempAllocator();
     const unsubscribeSkin = skin
@@ -459,6 +470,7 @@ export const useSoftBody = (
       handle.retire();
       unsubscribeWind();
       unsubscribeSkin?.();
+      leaveCollision?.();
       setSoftApi(undefined);
       internals.current = null;
 

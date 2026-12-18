@@ -1024,7 +1024,7 @@ const [ref, api] = useSoftBody(flag, {
 return <mesh ref={ref} geometry={api?.geometry} />;
 ```
 
-Read at mount: `position`, `rotation`, `weld` (`1e-4`), `pinned` (geometry indices or `(position, index) => boolean`), `mass` (total; Jolt's default is 1 kg a vertex), `compliance`, `shearCompliance`, `bendCompliance`, `bend` (`"none"` · `"distance"` · `"dihedral"`), `angleTolerance`, `lra` (`"none"` · `"euclidean"` · `"geodesic"`), `lraMaxDistanceMultiplier`, `tetrahedra` with `volumeCompliance`, `maxLinearVelocity`, `facesDoubleSided`, `allowSleeping`, `userData`, `layer`, `group`, `mask`, `collisionGroup`, `enabled`, `debug`, `normals`, `settingsOverride(shared, creation)`. Live: `pressure`, `iterations`, `vertexRadius`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`), `floats`, `onEnterWater`, `onExitWater`.
+Read at mount: `position`, `rotation`, `weld` (`1e-4`), `pinned` (geometry indices or `(position, index) => boolean`), `mass` (total; Jolt's default is 1 kg a vertex), `compliance` and `shearCompliance` (`1e-5` × a vertex's inverse mass), `bendCompliance`, `bend` (`"none"` · `"distance"` · `"dihedral"`), `angleTolerance`, `lra` (`"none"` · `"euclidean"` · `"geodesic"`), `lraMaxDistanceMultiplier`, `tetrahedra` with `volumeCompliance`, `maxLinearVelocity`, `facesDoubleSided`, `allowSleeping`, `selfCollision`, `userData`, `layer`, `group`, `mask`, `collisionGroup`, `enabled`, `debug`, `normals`, `settingsOverride(shared, creation)`. Live: `pressure`, `iterations`, `vertexRadius`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`), `floats`, `onEnterWater`, `onExitWater`.
 
 The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `setEnabled`, `applyForce`, `applyImpulse`, `setLinearVelocity`, `setPosition`, `wake`, `sleep`, `isSleeping`, `getVertex`, `setVertex`, `setVertexVelocity`, `pin`, `isPinned`, `setWind`, `faceOf`.
 
@@ -1033,6 +1033,7 @@ The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `setEnabled`, `applyFor
 - **`airDrag` and `wind`** push each face along its normal, against its motion through the air, before every step. Air drag is what lets cloth drift and settle rather than swing like chain.
 - **`pressure`** inflates a closed mesh. Build balls from an `IcosahedronGeometry`: a UV sphere's poles fan sliver triangles into one vertex that never stops trembling. `restitution` on a resting body trembles the same way.
 - **Hanging cloth** wants some `bendCompliance` (`0.01`–`0.1`) and, with `lra` tethers, a `lraMaxDistanceMultiplier` of about `1.02`; at exactly rest length the tethers fight the edges and the pinned rows shimmer.
+- **Stiff fine cloth explodes**: past about 40 × 40 quads, edges, shear or bending near `0` compliance fight each other until the sheet flies apart. The default `compliance` stays clear of that. A long sheet hanging from one edge stretches instead; `lra` tethers or more `iterations` hold it to length.
 - **To drag a vertex**, call `setVertexVelocity` towards the target from `useBeforePhysicsStep`. `pin` + `setVertex` moves a point the cloth cannot pull back on, and a hard pull whips it.
 - `applyForce` acts on every vertex alike. `applyImpulse` and `setLinearVelocity` go to the free vertices; a pinned one moves only when set.
 - Rays and shape casts hit soft bodies; `faceOf(hit.subShapeID)` names the geometry triangle. `useBodyContacts` and `useSensor` work on soft bodies and on whatever touches them, and `useSoftBodyContactListener` is the raw listener. A `useCharacter` walks through soft bodies; give it an `innerBody` to push them. Soft bodies float in `<WaterVolume>` per vertex, so a light ball wants a high `floats`.
@@ -1067,6 +1068,23 @@ const [ref, cape] = useSoftBody(capeGeometry, {
 - The bones are three.js's own matrices, scale included, so the cloth sits exactly where the skin is drawn. They go to Jolt before every step, and the cloth is drawn against the bones as they are when it renders, so it does not trail the character. **Call `useSoftBody` after whatever moves the bones** (a mixer, `useRagdoll`) so it draws on this frame's pose.
 - Hold pinned and `maxDistance: 0` vertices to bones that move together. If the skin stretches the distances between held vertices, the rigid edges between them can never be met and the cloth shakes, harder with more `iterations`. A little `bendCompliance` (`0.001`) keeps air drag from rippling the cloth near a held edge.
 - Collide cloth with a ragdoll's torso at most: collision is per vertex, so a thin limb slips between vertices and tangles it, and cloth trapped under a lying body thrashes. A ragdolling character's cape wants `skinConstraints: false`, since the skin may lie under the floor.
+
+### Self-collision
+
+Jolt's soft bodies collide only with rigid bodies: cloth folds through itself and two soft bodies pass through each other. `selfCollision` keeps vertices apart, in a pass after each step.
+
+```tsx
+const napkinOnJelly = { thickness: 0.15, group: 1 };
+useSoftBody(jellyGeometry, { pressure: 40, selfCollision: napkinOnJelly });
+useSoftBody(napkinGeometry, { selfCollision: napkinOnJelly });
+```
+
+- **`thickness`** (metres) is how near two vertices may come. It is vertex against vertex, so give at least 1.25 × the vertex spacing of the coarser body or vertices slip between each other. What rests on a body sits `thickness` above it.
+- **`group`**: soft bodies with the same number also keep apart from each other; without one, a body keeps apart only from itself. Neighbours along an edge or segment, and vertices built nearer than `thickness`, never collide.
+- **`stiffness`** (`1`) is how much of an overlap goes each step and **`friction`** (`0.5`) how much of their sliding touching vertices lose, both 0 to 1. All read at mount, on `useSoftBody`, `useRope` and `useHair`.
+- A sleeping body holds still under an awake one, and wakes when hit faster than 0.5 m/s.
+- Cloth draped over a soft body's edges slides off, since Jolt's own constraints pull its vertices back together during the step; it rests on a top it fits on. Thin, fast parts can pass through each other between steps.
+- It costs about 0.6 µs a vertex each step, in JS.
 
 ## Ropes
 
@@ -1145,7 +1163,7 @@ The api: `body`, `geometry`, `debugMesh`, `strandCount`, `getStrand(i, target?)`
 - **Compliance works against vertex mass**: hair is 1 g a vertex, which is why its `bendCompliance` default is 10 where a rope's is 0.01. Scale it with `mass`.
 - **Drawn strands.** `render: { count }` draws that many strands in one draw call, each blended from a guide and its two nearest, curved through their points (`smoothing`, default 2 points between) and gathered onto its own guide towards the tip by `clump`. Only the guides' points go to the GPU each frame, as a float texture; the ribbons are spread facing the camera in the vertex shader. `patchMaterial(material)` makes any built-in material draw them (pass it as `onUpdate` or `ref`); `depthMaterial` goes on the mesh's `customDepthMaterial` so they cast shadows. Every guide needs the same number of points; grown hair has. `width` and `tipWidth` are half-widths in metres. `geometry` holds the strands' layout, not positions: its bounds are kept around the guides.
 - **`lod: { near, far, minFraction }`** draws all strands within `near` metres of the camera and `minFraction` (`0.1`) of them beyond `far`. The simulated guides do not change; remount with fewer `segments` for that.
-- **`hairFriction`** stands in for hair against hair: before each step every vertex's velocity is pulled that far, 0 to 1, towards the average of the vertices in its cell of `hairFrictionCell` metres (default the mean segment length), so a clump moves as one. Strands do not otherwise collide with each other; doing that is expensive and rarely worth it.
+- **`hairFriction`** stands in for hair against hair: before each step every vertex's velocity is pulled that far, 0 to 1, towards the average of the vertices in its cell of `hairFrictionCell` metres (default the mean segment length), so a clump moves as one. Strands do not otherwise collide with each other; `selfCollision` makes them, but on thousands of fine strands it is expensive and rarely worth it.
 - **Colliders.** Hair collides with rigid bodies at `radius`. Give the hair and a character's neck and shoulder colliders one `collisionGroup` with a table that disables those pairs, and strands rest on the head without catching where it meets the body. Convex hulls, spheres, capsules and compounds of them make the smoothest heads; roots must start outside every collider.
 - **`snapToRoots()`** puts every strand back in its built shape on its root, at rest, after teleporting the character; it holds them there for a few steps while the rods come round.
 - A body root is read where it will be as each step ends, so it is exact and replays. An object or a skinned scalp is read as it stands when the step runs, like skinned cloth, and the drawn strands are moved onto it as it is drawn. Animated roots are only as reproducible as the animation.

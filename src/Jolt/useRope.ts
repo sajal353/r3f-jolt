@@ -23,6 +23,7 @@ import {
 } from "./internal/rodBuild";
 import { dragSegments } from "./internal/rodAir";
 import { blendSegmentRotation, createRodFrames } from "./internal/rodFrames";
+import { checkSelfCollision, joinSelfCollision, segmentEdges } from "./internal/softCollision";
 import {
   createStrandGeometry,
   type StrandGeometry,
@@ -334,6 +335,7 @@ export const useRope = (options: UseRopeOptions) => {
     const options = mount;
 
     requireRoomForBody(api.physicsSystem);
+    checkSelfCollision(options.selfCollision, "useRope");
 
     const render = options.render ?? "tube";
     if (render instanceof BufferGeometry && !render.getAttribute("position")) {
@@ -487,6 +489,16 @@ export const useRope = (options: UseRopeOptions) => {
       },
     );
 
+    const leaveCollision = options.selfCollision
+      ? joinSelfCollision(
+          api,
+          handle,
+          options.selfCollision,
+          strands.positions,
+          segmentEdges(topology.segmentStart),
+        )
+      : null;
+
     // The same external-resource publication as `useCar`: the body only exists
     // once this effect has built it.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -494,6 +506,7 @@ export const useRope = (options: UseRopeOptions) => {
 
     return () => {
       handle.retire();
+      leaveCollision?.();
       tiesRef.current?.release();
       tiesRef.current = null;
       tieRope.current = null;

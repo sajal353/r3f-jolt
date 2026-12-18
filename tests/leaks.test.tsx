@@ -998,6 +998,33 @@ const Stated = () => {
   return null;
 };
 
+const SelfColliding = () => {
+  const frame = useRef(0);
+  const [shown, setShown] = useState(true);
+  const together = { thickness: 0.15, group: 9 };
+  useSoftBody(jellyGeometry, { position: [0, 0.5, 0], pressure: 40, selfCollision: together });
+  useRope({
+    points: [
+      [-1, 2, 0],
+      [1, 2, 0],
+    ],
+    segments: 16,
+    selfCollision: { thickness: 0.1 },
+  });
+
+  useFrame(function toggleMember() {
+    frame.current += 1;
+    if (frame.current % 15 === 0) setShown((value) => !value);
+  });
+
+  return shown ? <Napkin selfCollision={together} /> : null;
+};
+
+const Napkin = ({ selfCollision }: { selfCollision: { thickness: number; group: number } }) => {
+  useSoftBody(clothGeometry, { position: [0, 1.5, 0], selfCollision });
+  return null;
+};
+
 const Ropes = () => {
   const frame = useRef(0);
   const [shown, setShown] = useState(true);
@@ -1295,6 +1322,12 @@ describe("mount/unmount leak checks", () => {
 
   it("useRope, its tethers, wind, water, debug and each way of drawing leave the heap flat across cycles", async () => {
     const { baseline, after } = await cycles(<Ropes />, 80);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("self-collision joining and leaving a group leaves the heap flat across cycles", async () => {
+    const { baseline, after } = await cycles(<SelfColliding />, 80);
     expect(after).toBe(baseline);
     expectNoAsserts();
   });

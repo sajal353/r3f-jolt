@@ -301,9 +301,9 @@ The bulk of the work is here, not in the simulation.
 
 Jolt soft bodies collide only with rigid bodies: cloth folding onto itself passes through and tangles, and two soft bodies pass through each other. Strands tangle the same way.
 
-- [ ] Opt-in `selfCollision: { thickness }` on `useSoftBody`: a spatial hash before each step pushes apart non-neighbouring vertices closer than `thickness`, on the heap like the 0.4.0 wind pass
-- [ ] The same pass between soft bodies, so a tablecloth rests on a jelly instead of sinking into it
-- [ ] Measure the cost per vertex and the smallest `thickness`, relative to vertex spacing, that stops a fast fold slipping through
+- [x] Opt-in `selfCollision: { thickness }` on `useSoftBody`: a spatial hash before each step pushes apart non-neighbouring vertices closer than `thickness`, on the heap like the 0.4.0 wind pass. **Amended:** after each step rather than before, since what it undoes is what Jolt's own constraints pushed back together during the step; also on `useRope` and `useHair`, with `stiffness` and `friction`
+- [x] The same pass between soft bodies, so a tablecloth rests on a jelly instead of sinking into it. **Amended:** through a shared `group`; cloth rests on a top it fits on, but draped over a soft body's edges it slides off
+- [x] Measure the cost per vertex and the smallest `thickness`, relative to vertex spacing, that stops a fast fold slipping through. **Amended:** about 0.6 µs a vertex a step; 1.25 × the vertex spacing holds a pile of rope, but thin, fast parts can still pass through between steps
 
 ### Verification
 

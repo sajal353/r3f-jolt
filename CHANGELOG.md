@@ -19,6 +19,10 @@
 - `hairFriction` and `hairFrictionCell` on `useHair`: neighbouring vertices' velocities pulled together through a grid before each step, for hair against hair.
 - `debugColors.hair`.
 
+### Soft-body self-collision
+
+- `selfCollision: { thickness, stiffness?, friction?, group? }` on `useSoftBody`, `useRope` and `useHair`: vertices kept `thickness` apart in a pass after each step, and soft bodies sharing a `group` kept apart from each other, so a napkin rests on a jelly. `SelfCollisionOptions` is exported.
+
 ### Packaging
 
 - Peer ranges have a floor and no ceiling: `react` and `react-dom` `>=19`, `@react-three/fiber` `>=9`, `three` `>=0.156`, `jolt-physics` `>=1.1.1`.
@@ -26,12 +30,14 @@
 ### Fixes
 
 - `useSoftBody` with a `settingsOverride` that throws no longer leaks its creation settings.
+- A fine `useSoftBody` cloth (about 40 × 40 quads and up) no longer explodes. Rigid edges and shear over-constrain a sheet, so `compliance` and `shearCompliance` now default to `1e-5` × each vertex's inverse mass rather than `0`. Pass `0` for the old rigid edges.
 
 ### Demo
 
 - Systems › Rope: a catenary between two posts, a hinged rope beside a clamped cable, and a strand with `curl` beside one without, drawn as striped tubes, ribbons or lines; an instanced chain and a modelled braid bent along its rope.
 - Systems › Rope ties: two weights over a wheel, the rope following and a pulley constraint carrying them; a crane whose hoist, tied to a kinematic boom, ties to the crate you click and lifts it.
 - Systems › Tow cable: drive one car and tow another on a rope tied to both.
+- Systems › Cloth: a napkin resting on the jelly through a `selfCollision` group, with a toggle to let it fall through.
 - Systems › Hair (experimental): a groom grown on the mannequin's scalp, riding its skin, drawn as 7 000 strands, falling on kinematic head and shoulder colliders; toggles for the guides, hair friction and wind.
 - Scenes showing something experimental say so in their caption.
 - Systems › Gravity: the ragdoll mannequin joins the room. It goes limp when gravity turns, falls to the new floor and gets up on it. Systems › Gravity tunnel is gone.

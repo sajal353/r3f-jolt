@@ -76,6 +76,7 @@ export type {
   SoftBodyBaseApi,
   SoftBodyBodyOptions,
 } from "@/Jolt/internal/softBodyLifecycle";
+export type { SelfCollisionOptions } from "@/Jolt/internal/softCollision";
 export {
   useRope,
   type UseRopeOptions,

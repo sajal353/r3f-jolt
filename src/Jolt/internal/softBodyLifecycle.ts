@@ -9,6 +9,7 @@ import {
   type SoftBodyVertices,
 } from "./softBodyVertices";
 import { createVertexTracker, type VertexTracker } from "./softBodyTracker";
+import type { SelfCollisionOptions } from "./softCollision";
 import {
   validateUserData,
   withCollisionGroup,
@@ -51,6 +52,12 @@ export interface SoftBodyBodyOptions extends WaterBodyOptions {
     shared: Jolt.SoftBodySharedSettings,
     creation: Jolt.SoftBodyCreationSettings,
   ) => void;
+  /**
+   * Keeps the body's vertices `thickness` apart, and those of other soft bodies
+   * with the same `group`: a pass after each step. Off by default; costs a
+   * spatial hash of every vertex each step. Read at mount.
+   */
+  selfCollision?: SelfCollisionOptions;
 }
 
 /** The members every soft-body api shares. */

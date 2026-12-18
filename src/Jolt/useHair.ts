@@ -56,6 +56,7 @@ import {
   type HairStrandsRender,
 } from "./internal/hairStrands";
 import { createVelocityGrid } from "./internal/hairFriction";
+import { checkSelfCollision, joinSelfCollision, segmentEdges } from "./internal/softCollision";
 import { createDebugView, useDebugFlag, useDebugView, type DebugView } from "./internal/debugView";
 import {
   createDebugLineMaterial,
@@ -450,6 +451,7 @@ export const useHair = (options: UseHairOptions) => {
     const jolt = api.Jolt;
     const options = mount;
     requireRoomForBody(api.physicsSystem);
+    checkSelfCollision(options.selfCollision, "useHair");
 
     const strandsRender = typeof options.render === "object" ? options.render : null;
     const render: HairRender =
@@ -658,6 +660,16 @@ export const useHair = (options: UseHairOptions) => {
       if (hard) tracker.reset();
     });
 
+    const leaveCollision = options.selfCollision
+      ? joinSelfCollision(
+          api,
+          handle,
+          options.selfCollision,
+          restPositions,
+          segmentEdges(topology.segmentStart),
+        )
+      : null;
+
     // The same external-resource publication as `useCar`: the body only exists
     // once this effect has built it.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -668,6 +680,7 @@ export const useHair = (options: UseHairOptions) => {
       unsubscribeAir();
       unsubscribeRoots();
       unsubscribeFriction?.();
+      leaveCollision?.();
       setHairApi(undefined);
       internals.current = null;
 
