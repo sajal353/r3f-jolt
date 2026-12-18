@@ -1593,6 +1593,8 @@ Body ids run from 0 to `maxBodies - 1` and are unique per world; constraints and
 
 `saveState({ body, constraint, character })` saves only what the filters pick, each a function of `stateId`; a kind with no filter is left out. A filtered snapshot carries no contacts, gravity or step clock, and restores into any world that holds at least its ids. Body, soft-body, constraint and character apis each have `saveState()` / `restoreState(bytes)` for themselves alone.
 
+**A big world restores in parts**: save it as several filtered snapshots, a share of the ids each, and restore one a frame. Each leaves a world that can step, its restored bodies beside ones still to come; all of them together put the bodies where a whole restore would, without its contacts and clock. A restore costs about 5 µs a body (release build).
+
 `isSameState(a, b)` compares two snapshots byte for byte, which is the determinism check: the same scene run twice to the same step gives the same bytes.
 
 - **The same build and platform only.** Jolt is deterministic across runs of one build; a different wasm build, browser or CPU is not guaranteed to round floats alike.

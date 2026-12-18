@@ -263,7 +263,7 @@ Verified: `Body.ApplyBuoyancyImpulse` and `BodyInterface.ApplyBuoyancyImpulse(bo
 
 ### Carried over from 0.5.0
 
-- [ ] Restore a snapshot in parts across frames, with Jolt's `SetIsLastPart`, for a world too large to restore in one
+- [x] Restore a snapshot in parts across frames, with Jolt's `SetIsLastPart`, for a world too large to restore in one. **Amended:** no new api. Filtered snapshots, a share of the ids each, already restore a world over several frames, each part leaving a world that can step. `SetIsLastPart` would only spare the earlier parts Jolt's broadphase refresh, about 15 % of Jolt's share of a restore, and leave a world that cannot step until the last part
 - [ ] Physics in a worker. Hooks hand out live Jolt objects and run step callbacks inside the step, so a worker needs a message-based API of its own. **Amended:** deferred to 0.7.0 — a separate API rather than a rod feature
 
 ### Rod primitive
