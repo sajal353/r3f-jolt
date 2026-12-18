@@ -41,8 +41,10 @@ export interface TieTarget {
 /** One end of the rope, read before every step while tied. */
 interface TiedEnd {
   vertex: number;
-  /** Pinned by the `pinned` option, so untying leaves it pinned. */
-  pinned: boolean;
+  /** What untying gives back: 0 for an end `pinned` or `pin`ned, which stays put. */
+  untiedMass: number;
+  /** Built pinned to wait for a tie at mount, so its mass then says nothing. */
+  tiedAtMount: boolean;
   tied: boolean;
   /** `undefined` while waiting, `null` for the world. */
   body: Jolt.Body | null | undefined;
@@ -54,7 +56,9 @@ interface TiedEnd {
 
 export interface RopeEndInfo {
   vertex: number;
+  /** By the `pinned` option. */
   pinned: boolean;
+  tiedAtMount: boolean;
 }
 
 const ORIGIN: Vec3Tuple = [0, 0, 0];
@@ -117,10 +121,11 @@ export const createRopeTies = (
   let pull: Jolt.Constraint | null = null;
   let pullOn = true;
   for (const which of ["start", "end"] as const) {
-    const { vertex, pinned } = info[which];
+    const { vertex, pinned, tiedAtMount } = info[which];
     ends.set(which, {
       vertex,
-      pinned,
+      untiedMass: pinned ? 0 : freeInverseMass,
+      tiedAtMount,
       tied: false,
       body: undefined,
       id: null,
@@ -150,12 +155,12 @@ export const createRopeTies = (
     forgetId(end);
     end.tied = false;
     end.body = undefined;
-    if (end.pinned) {
+    setInverseMass(end, end.untiedMass);
+    if (end.untiedMass === 0) {
       letGo(end);
       return;
     }
     end.moving = false;
-    setInverseMass(end, freeInverseMass);
     if (handle.usable()) bodyInterface.ActivateBody(handle.id);
   };
 
@@ -176,6 +181,10 @@ export const createRopeTies = (
     if (end.tied && body === end.body) return;
 
     if (!end.tied) {
+      if (!end.tiedAtMount) {
+        end.untiedMass = jolt.HEAPF32[handle.layout.inverseMass + end.vertex * handle.layout.stride];
+      }
+      end.tiedAtMount = false;
       end.tied = true;
       setInverseMass(end, 0);
     }

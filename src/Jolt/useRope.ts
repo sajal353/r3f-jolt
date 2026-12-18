@@ -390,8 +390,8 @@ export const useRope = (options: UseRopeOptions) => {
         api,
         handle,
         {
-          start: { vertex: 0, pinned: userPinned[0] === 1 },
-          end: { vertex: last, pinned: userPinned[last] === 1 },
+          start: { vertex: 0, pinned: userPinned[0] === 1, tiedAtMount: tied.includes(0) },
+          end: { vertex: last, pinned: userPinned[last] === 1, tiedAtMount: tied.includes(last) },
         },
         topology.freeInverseMass,
       );
@@ -561,11 +561,13 @@ export const useRope = (options: UseRopeOptions) => {
     endBody !== undefined &&
     startBody !== endBody &&
     ropeApi !== undefined;
+  // Jolt cannot move a distance limit's points, so new ones build a new limit.
   const [pullApi] = useConstraint(
     pulls ? startBody : undefined,
     pulls ? endBody : undefined,
     { stateId: mount.attach?.stateId },
     pull.build,
+    `${sx} ${sy} ${sz} ${ex} ${ey} ${ez}`,
   );
   useEffect(
     function holdPull() {

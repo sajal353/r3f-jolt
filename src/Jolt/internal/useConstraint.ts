@@ -284,7 +284,9 @@ const watchLoad = <C extends Jolt.Constraint>(
  * constraint outright and the teardown that follows is a double free.
  *
  * Init-once like the body hooks: options are snapshotted at mount and later
- * changes are ignored. Rebuild with `key`, or use the runtime setters.
+ * changes are ignored. Rebuild with `key`, or use the runtime setters. A hook
+ * whose settings Jolt cannot change in place passes a `rebuild` that changes
+ * when they do.
  */
 export const useConstraint = <
   C extends Jolt.Constraint,
@@ -294,6 +296,7 @@ export const useConstraint = <
   body2: ConstraintBody | undefined,
   options: ConstraintOptions,
   build: ConstraintBuild<C, E>,
+  rebuild?: string,
 ) => {
   const api = useJolt();
   const scene = useThree((state) => state.scene);
@@ -427,7 +430,7 @@ export const useConstraint = <
       constraint.Release();
       build.release?.();
     };
-  }, [api, body1, body2, mount, scene, breakHandler]);
+  }, [api, body1, body2, mount, scene, breakHandler, rebuild]);
 
   const debug = useDebugFlag(mount.options.debug);
   useDebugView(constraintApi, debugViewRef, debug);

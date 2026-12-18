@@ -360,5 +360,5 @@ From the 336 classes in `jolt-physics@1.1.0`. Useful for spotting future opportu
 | `PathConstraint`, gear/rack/pulley | 0.5.0 |
 | `StateRecorder`, save/load, determinism | 0.5.0 — `saveState`, `restoreState`, `stateId`, `useRollback` |
 | `TrackedVehicleController`, `MotorcycleController` | 0.5.0 |
-| Cosserat rods (`RodStretchShear` / `RodBendTwist`) — hair, rope, cables | 0.6.0 |
+| Cosserat rods (`RodStretchShear` / `RodBendTwist`) — hair, rope, cables | 0.6.0 — `useRope`, `useHair` (experimental) |
 | **Deliberately not scheduled** | `GroupFilterJS` — a JS callback per potential collision pair, inside the step. One WASM→JS crossing per pair would dominate the frame; `GroupFilterTable` covers ragdoll self-collision declaratively · custom `BroadPhaseLayerInterface` / `ObjectVsBroadPhaseLayerFilter` from JS — same cost profile, and the mask and table variants cover every realistic scheme · `PhysicsStepListenerJS` — **not needed**: with the accumulator calling `Step(fixedDt, 1)` in a JS loop, each iteration already *is* a sub-step, so `useBeforePhysicsStep` is pure JS and cheaper. Only required if a caller passes `numCollisionSteps > 1` |

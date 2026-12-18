@@ -4,7 +4,7 @@
 
 ### Ropes
 
-- `useRope`: a rope, cable or strand as a Cosserat rod, from `points` or a `curve`, with `segments`, `pinned` (`"start"` · `"end"` · `"both"` · indices), `clamp`, `curl`, `stretchCompliance`, `bendCompliance`, `mass`, `lra`, `lraMaxDistanceMultiplier`, `radius` and the soft-body body options. Its api adds `segmentCount`, `restLength`, `length()` and `getRotation(segment, target?)` to the soft-body members. `UseRopeOptions`, `RopeApi` and `RopePin` are exported.
+- `useRope`: a rope, cable or strand as a Cosserat rod, from `points` or a `curve`, with `segments`, `pinned` (`"start"` · `"end"` · `"both"` · indices), `clamp`, `curl`, `stretchCompliance`, `bendCompliance`, `mass`, `lra`, `lraMaxDistanceMultiplier`, `radius` and the soft-body body options. Its api adds `debugMesh`, `segmentCount`, `restLength`, `length()` and `getRotation(segment, target?)` to the soft-body members. `UseRopeOptions`, `RopeApi` and `RopePin` are exported.
 - `render` on `useRope`: `api.geometry` is a `"tube"` (default) turned by each segment's frame, with `radialSegments`; a camera-facing `"ribbon"`; `"line"` segments; your own `BufferGeometry`, modelled along +Z and bent along the rope; or `"none"`. Interpolated, rewritten in place, nothing uploaded while the rope sleeps. A tube or ribbon has normals and a `uv` with v in metres along the rope. `StrandRender` is exported.
 - `smoothing` (points drawn between vertices, on a curve through them) and `renderRadius` (draw thickness apart from the collision `radius`) on `useRope`.
 - `getSegmentMatrix(segment, target?)` on the rope api: a segment's interpolated world transform, for an `InstancedMesh` of links or beads.
@@ -14,7 +14,7 @@
 
 ### Hair (experimental)
 
-- `useHair`: guide strands as Cosserat rods in one soft body, from `strands` polylines or grown on a mesh with `grow` (`count`, `length`, `segments`, `fall`, `curl`, `seed`, `where`). `root` follows an object, a rigid body or a skinned scalp, through Jolt's skinned constraints; `maxDistance` keeps strands near their built shape. Geodesic tethers by default; `render` draws lines, ribbons or tubes. The api adds `strandCount`, `getStrand(i, target?)` and `snapToRoots()`. `UseHairOptions`, `HairApi`, `HairRoot`, `HairRender`, `HairGrowth` and `HoldDistance` are exported.
+- `useHair`: guide strands as Cosserat rods in one soft body, from `strands` polylines or grown on a mesh with `grow` (`mesh`, `count`, `length`, `segments`, `fall`, `curl`, `seed`, `where`). `root` follows an object, a rigid body or a skinned scalp, through Jolt's skinned constraints; `maxDistance` keeps strands near their built shape. As on `useRope`: `radius`, `stretchCompliance`, `bendCompliance`, `curl`, `mass`, `lra` (geodesic by default), `lraMaxDistanceMultiplier`, `radialSegments`, `renderRadius` and the soft-body body options; `render` draws lines, ribbons or tubes. The api adds `geometry`, `debugMesh`, `strandCount`, `getStrand(i, target?)` and `snapToRoots()` to the soft-body members. `UseHairOptions`, `HairApi`, `HairRoot`, `HairRender`, `HairGrowth` and `HoldDistance` are exported.
 - `render: { count, width, tipWidth, clump, smoothing, seed, lod }` on `useHair`: thousands of strands drawn between the guides in one draw call, spread into camera-facing ribbons on the GPU from a texture of the guides' points. `patchMaterial(material)` and `depthMaterial` on the api; `HairStrandsRender` is exported.
 - `hairFriction` and `hairFrictionCell` on `useHair`: neighbouring vertices' velocities pulled together through a grid before each step, for hair against hair.
 - `debugColors.hair`.
@@ -25,7 +25,8 @@
 
 ### Packaging
 
-- Peer ranges have a floor and no ceiling: `react` and `react-dom` `>=19`, `@react-three/fiber` `>=9`, `three` `>=0.156`, `jolt-physics` `>=1.1.1`.
+- Peer ranges have a floor and no ceiling: `react` and `react-dom` `>=19`, `@react-three/fiber` `>=9`, `three` `>=0.156`, `jolt-physics` `>=1.1.2`.
+- jolt-physics 1.1.2 keeps a small `massProperties.inertia` down to about `1e-6` × `mass`; 1.1.1 swapped anything under about `1e-5` kg·m² for a 1 m sphere's.
 
 ### Fixes
 
@@ -40,6 +41,7 @@
 - Systems › Cloth: a napkin resting on the jelly through a `selfCollision` group, with a toggle to let it fall through.
 - Systems › Hair (experimental): a groom grown on the mannequin's scalp, riding its skin, drawn as 7 000 strands, falling on kinematic head and shoulder colliders; toggles for the guides, hair friction and wind.
 - Scenes showing something experimental say so in their caption.
+- Links to the package on npm and to its GitHub repository, beside the title.
 - Systems › Gravity: the ragdoll mannequin joins the room. It goes limp when gravity turns, falls to the new floor and gets up on it. Systems › Gravity tunnel is gone.
 
 ## 0.5.0

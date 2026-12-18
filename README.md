@@ -12,7 +12,7 @@ Jolt Physics hooks for React Three Fiber.
 | `react` / `react-dom` | `>=19`     |
 | `@react-three/fiber`  | `>=9`      |
 | `three`               | `>=0.156`  |
-| `jolt-physics`        | `>=1.1.1`  |
+| `jolt-physics`        | `>=1.1.2`  |
 
 React 19 and R3F 9 are required — R3F 8 cannot run on React 19. The ranges have no ceiling; tested with React 19.3, R3F 9.8, three 0.187 and jolt-physics 1.1.2.
 
@@ -350,7 +350,7 @@ All of them take these options and return `[ref, api]`.
 
 **`scale` scales the collider, not your mesh.** The hook wraps its shape in a `ScaledShape` — the same one `api.setScale` builds later, so a later `setScale` *replaces* this rather than compounding with it. The hook's own debug mesh is scaled to match; your mesh is yours. Non-uniform scale is invalid on spheres and capsules and is refused with a warning rather than silently corrected.
 
-**`massProperties` supersedes `mass`.** `{ mass }` alone is the same thing the scalar `mass` does. Adding `inertia` — the diagonal of the inertia tensor about the centre of mass, in kg·m² — is the only way to make a body resist rotation differently from how its shape says it should: a hollow shell, a weighted die, a flywheel. Both survive a `setScale`, which would otherwise recompute them from density × the new volume.
+**`massProperties` supersedes `mass`.** `{ mass }` alone is the same thing the scalar `mass` does. Adding `inertia` — the diagonal of the inertia tensor about the centre of mass, in kg·m² — is the only way to make a body resist rotation differently from how its shape says it should: a hollow shell, a weighted die, a flywheel. Both survive a `setScale`, which would otherwise recompute them from density × the new volume. Jolt replaces an inertia below about `1e-6` × `mass` (a radius of gyration under a millimetre) with a 1 m sphere's.
 
 Jolt has **no centre-of-mass override**. That comes from the shape, so shift it by building a `useCompound` whose child sits off-centre. And Jolt stores a full inertia tensor but hands it back eigen-decomposed into a diagonal plus a rotation, with the diagonal sorted — the three numbers survive a round trip while their order does not.
 
@@ -1112,7 +1112,7 @@ Read at mount: `points` (relative to `position`) or `curve` (a three.js `Curve<V
 
 The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `segmentCount`, `restLength`, `length()`, `getRotation(segment, target?)`, `getSegmentMatrix(segment, target?)`, and the soft-body members `setEnabled`, `applyForce`, `applyImpulse`, `setLinearVelocity`, `setPosition`, `wake`, `sleep`, `isSleeping`, `getVertex`, `setVertex`, `setVertexVelocity`, `pin`, `isPinned`, `setWind`, `saveState`, `restoreState`.
 
-- **Tying an end:** `attach: { start?, end? }` takes `{ body, point? }` for each end: a body hook's api or a `Jolt.Body` (a car's `carBody`), with `point` in the body's own space. `body: null` ties the end to `point` in the world; `undefined` waits for a body not mounted yet, holding the end where it is. Before every step the end is put on its point, carrying the body's velocity, and an end tied at mount swings there even with `clamp`. A newly tied end, or one whose body was teleported, travels there at up to 8 m/s rather than jumping, so the rope is not whipped after it. `attach` is live: leave an end out and it lets go, getting its mass back to swing free (unless `pinned` holds it); tie a free end later and it is pinned and travels to its point. A body that leaves the world lets go, leaving the end where it was.
+- **Tying an end:** `attach: { start?, end? }` takes `{ body, point? }` for each end: a body hook's api or a `Jolt.Body` (a car's `carBody`), with `point` in the body's own space. `body: null` ties the end to `point` in the world; `undefined` waits for a body not mounted yet, holding the end where it is. Before every step the end is put on its point, carrying the body's velocity, and an end tied at mount swings there even with `clamp`. A newly tied end, or one whose body was teleported, travels there at up to 8 m/s rather than jumping, so the rope is not whipped after it. `attach` is live: leave an end out and it lets go, getting back the mass it had before it was tied (an end `pinned`, or held by `pin`, stays put); tie a free end later and it is pinned and travels to its point. A moved `point` moves the pull limit too. A body that leaves the world lets go, leaving the end where it was.
 - **Pulling:** a tied end has no mass, so the rope alone only follows. With both ends tied, `attach.pull` (default on) adds a distance limit at the rope's length between the two points, which tows a car or holds a weight; `attach.stateId` names it in `saveState`. It runs straight between the points, so for a rope over a wheel set `pull: false` and carry the load with `usePulleyConstraint`. To hang a body from a fixed point, tie that end to the world rather than pinning it. Tie to a body within the rope's length: one farther off is yanked in. A rope weighs 1 kg a vertex unless given a `mass`, enough to shove a light body it is dragged against.
 - **A pinned end swings freely** about its pin. `clamp` holds it in the direction it was built with instead, as a fitting holds a cable.
 - **Two stiffnesses, not three.** `stretchCompliance` covers stretch and shear, `bendCompliance` bend and twist: Jolt has one value for each pair. `0.01` hangs like rope, `1e-5` holds its shape like cable.
@@ -1165,7 +1165,7 @@ The api: `body`, `geometry`, `debugMesh`, `strandCount`, `getStrand(i, target?)`
 - **`lod: { near, far, minFraction }`** draws all strands within `near` metres of the camera and `minFraction` (`0.1`) of them beyond `far`. The simulated guides do not change; remount with fewer `segments` for that.
 - **`hairFriction`** stands in for hair against hair: before each step every vertex's velocity is pulled that far, 0 to 1, towards the average of the vertices in its cell of `hairFrictionCell` metres (default the mean segment length), so a clump moves as one. Strands do not otherwise collide with each other; `selfCollision` makes them, but on thousands of fine strands it is expensive and rarely worth it.
 - **Colliders.** Hair collides with rigid bodies at `radius`. Give the hair and a character's neck and shoulder colliders one `collisionGroup` with a table that disables those pairs, and strands rest on the head without catching where it meets the body. Convex hulls, spheres, capsules and compounds of them make the smoothest heads; roots must start outside every collider.
-- **`snapToRoots()`** puts every strand back in its built shape on its root, at rest, after teleporting the character; it holds them there for a few steps while the rods come round.
+- **`snapToRoots()`** puts every strand back in its built shape on its root, at rest, after teleporting the character; it holds them there for a few steps while the rods come round, and leaves a vertex held by `pin` held.
 - A body root is read where it will be as each step ends, so it is exact and replays. An object or a skinned scalp is read as it stands when the step runs, like skinned cloth, and the drawn strands are moved onto it as it is drawn. Animated roots are only as reproducible as the animation.
 - Hair sleeps like any body once nearly still, and a slow swing can stop slightly off where gravity would leave it: `allowSleeping: false` keeps it going.
 
@@ -1703,10 +1703,17 @@ Unlike bodies, joints are drawn from the library's own registry: Jolt exposes no
 | `useCylinder`            | green                        |
 | `useTaperedCapsule`      | orange                       |
 | `useConvex`              | magenta                      |
-| `useCompound`            | crimson                      |
+| `useCompound`, `useMutableCompound` | crimson           |
 | `useTrimesh`             | hotpink                      |
+| `usePlane`               | cyan                         |
+| `useHeightField`         | tomato                       |
+| `useTaperedCylinder`     | turquoise                    |
+| `useEmpty`               | silver                       |
 | `useCharacter`           | black                        |
-| `useCar` body / wheels   | lawngreen / mediumslateblue  |
+| `useCar`, `useTank`, `useMotorcycle` body / wheels | lawngreen / mediumslateblue |
+| `useSoftBody`            | coral                        |
+| `useRope`                | sandybrown                   |
+| `useHair`                | goldenrod                    |
 
 ## Migrating from 0.1.x
 
@@ -1768,7 +1775,7 @@ pnpm dev
 | **Constraints**  | all 12 constraint hooks · motors · springs · breaking joints · rope built from chained distance joints · coaster and lift · gear train, rack, pulley · crane, turret, drawbridge |
 | **Queries**      | closest hit · any hit · all hits · shape cast · shape overlap + broadphase · point query             |
 | **Events**       | `useBodyContacts` · `useContactListener` · `useSensor` · contact force                             |
-| **Systems**      | character · gravity in any direction, with a ragdoll that gets up on any wall · character contacts · water · cloth · rope · rope ties: a pulley and a crane · tow cable between two cars · hair on the mannequin (experimental) · car · tank · motorcycle · ragdoll · ragdoll character · ragdoll fit · interpolation · step callbacks · debug rendering · stress test · instancing · manual stepping · save & restore · rollback · breakable objects |
+| **Systems**      | character · gravity in any direction, with a ragdoll that gets up on any wall · character contacts · water · cloth, with a napkin resting on a jelly · rope · rope ties: a pulley and a crane · tow cable between two cars · hair on the mannequin (experimental) · car · tank · motorcycle · ragdoll · ragdoll character · ragdoll fit · interpolation · step callbacks · debug rendering · stress test · instancing · manual stepping · save & restore · rollback · breakable objects |
 
 Toolbar toggles for `<PhysicsDebug />`, `<Physics debug>`, `paused`, `interpolate`, and a `1/60` · `1/30` · `1/15` · `vary` timestep switch, so the scenes that exist to show a difference can actually show it.
 

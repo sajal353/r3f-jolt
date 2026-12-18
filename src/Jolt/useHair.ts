@@ -637,6 +637,8 @@ export const useHair = (options: UseHairOptions) => {
     // bend the strands straight back: held still on the skin for a few steps,
     // the rods turn to match, and the strands are let go at rest.
     let held = false;
+    // Given back after the hold, so a vertex held by `pin` stays held.
+    const massBeforeHold = new Float32Array(vertexCount);
     const holdStrands = (holding: boolean) => {
       if (holding === held) return;
       held = holding;
@@ -644,7 +646,9 @@ export const useHair = (options: UseHairOptions) => {
       const { stride, inverseMass, velocity } = handle.layout;
       for (let vertex = 0; vertex < vertexCount; vertex += 1) {
         if (pinned[vertex]) continue;
-        heap[inverseMass + vertex * stride] = holding ? 0 : topology.freeInverseMass;
+        const mass = inverseMass + vertex * stride;
+        if (holding) massBeforeHold[vertex] = heap[mass];
+        heap[mass] = holding ? 0 : massBeforeHold[vertex];
         heap.fill(0, velocity + vertex * stride, velocity + vertex * stride + 3);
       }
     };

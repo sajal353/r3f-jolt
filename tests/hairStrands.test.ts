@@ -159,6 +159,24 @@ describe("createHairStrands", () => {
     strands.dispose();
   });
 
+  it("patches a material kept across a rebuild once, with the new hair's textures", () => {
+    const first = createHairStrands(roots, 4, { count: 10 });
+    const material = new MeshStandardMaterial();
+    const own = vi.fn();
+    material.onBeforeCompile = own;
+    first.patchMaterial(material);
+    first.dispose();
+    const second = createHairStrands(roots, 4, { count: 10 });
+    second.patchMaterial(material);
+
+    const shader = compile(material, ShaderLib.standard.vertexShader);
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(shader.vertexShader.match(/void hairStrand\(/g)).toHaveLength(1);
+    expect(shader.vertexShader.match(/uniform highp sampler2D hairGuides;/g)).toHaveLength(1);
+    expect(shader.uniforms.hairGuides).toBe(compile(second.depthMaterial, ShaderLib.depth.vertexShader).uniforms.hairGuides);
+    second.dispose();
+  });
+
   it("writes and views without building typed arrays", async () => {
     const strands = createHairStrands(roots, 4, { count: 2000, lod: { near: 1, far: 5 } });
     const positions = hanging(4);

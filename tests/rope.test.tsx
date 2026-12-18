@@ -1298,6 +1298,79 @@ describe("useRope attach", () => {
     await unmount(renderer);
   });
 
+  it("leaves an end pinned with pin pinned once it is untied", async () => {
+    held.ropes = [];
+    const hook = (tied: boolean) => (box: BodyApi<Jolt.BoxShape> | undefined): RopeAttach => ({
+      end: tied ? { body: box, point: [-0.2, 0, 0] } : undefined,
+    });
+    const scene = (tied: boolean) => (
+      <TiedToCrate
+        {...reach}
+        pinned="start"
+        crate={{ size: [0.4, 0.4, 0.4], position: [1.4, 2, 0], motionType: "kinematic" }}
+        tie={hook(tied)}
+      />
+    );
+    const renderer = await renderPhysics(scene(false), { strict: true });
+    await step(renderer, 2);
+    rope().pin(10, true);
+
+    await updatePhysics(renderer, scene(true), { strict: true });
+    await step(renderer, 30);
+    await updatePhysics(renderer, scene(false), { strict: true });
+    await step(renderer, 30);
+
+    expect(rope().isPinned(10)).toBe(true);
+    expect(rope().getVertex(10).distanceTo(new Vector3(1.2, 2, 0))).toBeLessThan(1e-3);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("moves its pull with a tie point moved on the same bodies", async () => {
+    held.ropes = [];
+    const hang = (top: number) => (box: BodyApi<Jolt.BoxShape> | undefined): RopeAttach => ({
+      start: { body: null, point: [0, top, 0] },
+      end: { body: box, point: [0, 0.2, 0] },
+    });
+    const scene = (top: number) => (
+      <TiedToCrate
+        points={[
+          [0, 3, 0],
+          [0, 2, 0],
+        ]}
+        segments={10}
+        iterations={10}
+        crate={{ size: [0.4, 0.4, 0.4], position: [0, 1.8, 0], mass: 20, motionType: "dynamic" }}
+        tie={hang(top)}
+      />
+    );
+    const renderer = await renderPhysics(
+      <>
+        <Floor />
+        {scene(3)}
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 120);
+
+    await updatePhysics(
+      renderer,
+      <>
+        <Floor />
+        {scene(4)}
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 240);
+
+    const hung = pointOn(crate().body, [0, 0.2, 0]);
+    expect(hung.distanceTo(new Vector3(0, 4, 0))).toBeLessThan(1.01);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
   it("replays a tied rope and its pull to the same bytes", async () => {
     held.ropes = [];
     const renderer = await renderPhysics(

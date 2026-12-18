@@ -230,6 +230,13 @@ export const smoothstep = (low: number, high: number, value: number) => {
 };
 
 /**
+ * A material's `onBeforeCompile` from before any hair patched it. Hair rebuilt
+ * with its material kept patches it again, and must replace the old hair's
+ * patch rather than run after it, which would declare everything twice.
+ */
+const ownCompile = new WeakMap<Material, Material["onBeforeCompile"]>();
+
+/**
  * Drawn strands: a few hundred guides drive thousands of strands in one draw
  * call. Each frame only the guides' points go to the GPU, as a float texture;
  * the patched material blends each strand from its three guides, curves it
@@ -275,9 +282,10 @@ export const createHairStrands = (
   const patchMaterial = (material: Material | null) => {
     if (!material || patched.has(material)) return;
     patched.add(material);
-    const previous = material.onBeforeCompile;
+    const own = ownCompile.get(material) ?? material.onBeforeCompile;
+    ownCompile.set(material, own);
     material.onBeforeCompile = function patchHair(shader, renderer) {
-      previous.call(material, shader, renderer);
+      own.call(material, shader, renderer);
       patchShader(shader);
     };
     material.customProgramCacheKey = () => PROGRAM_KEY;

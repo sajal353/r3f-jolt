@@ -315,6 +315,24 @@ describe("useHair", () => {
     await unmount(renderer);
   });
 
+  it("leaves a vertex pinned with pin pinned through snapToRoots", async () => {
+    held.hair = [];
+    const renderer = await renderPhysics(
+      <BoxHead box={boxHead} strands={STRANDS} gravityFactor={0} />,
+      { strict: true },
+    );
+    await step(renderer, 5);
+    hair().pin(5, true);
+    hair().snapToRoots();
+    await step(renderer, 20);
+
+    expect(hair().isPinned(5)).toBe(true);
+    expect(hair().isPinned(4)).toBe(false);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
   it("restores to the same bytes", async () => {
     held.hair = [];
     const renderer = await renderPhysics(
