@@ -63,6 +63,27 @@ body {
   color: var(--muted);
 }
 
+.links {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.links a {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #c6c6c6;
+  text-decoration: none;
+}
+
+.links a:hover {
+  background: #202020;
+  color: var(--text);
+}
+
 .sidebar section {
   margin-bottom: 14px;
 }
@@ -186,6 +207,15 @@ canvas {
   font-size: 11.5px;
   font-weight: 400;
   color: #8ab4d8;
+}
+
+.caption .experimental {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #e0b35a;
+  border: 1px solid #6b5426;
+  border-radius: 4px;
+  padding: 1px 6px;
 }
 
 .caption p {

@@ -1,29 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import {
   BoxGeometry,
   BufferAttribute,
   Color,
   DoubleSide,
   PlaneGeometry,
-  Vector2,
   Vector3,
   type BufferGeometry,
   type Mesh,
 } from "three";
 import { useBox } from "@/Jolt/useBox";
-import { useSphere } from "@/Jolt/useSphere";
 import { useCylinder } from "@/Jolt/useCylinder";
 import { useSoftBody, type SoftBodyApi } from "@/Jolt/useSoftBody";
 import { useBodyContacts } from "@/Jolt/useBodyContacts";
-import type { Vec3Tuple } from "@/Jolt/types";
 import { Controls, Floor, Hud, Tag } from "../../shared/Stage";
 import { BeachBall } from "../../shared/BeachBall";
-
-const CLICK_SLOP = 4;
-const SHOT_SPEED = 22;
-const SHOT_RADIUS = 0.3;
-const SHOT_CAP = 12;
+import { Ball } from "../../shared/Ball";
+import { useShots } from "../../shared/shots";
 
 const FLAG_WIDTH = 3;
 const FLAG_HEIGHT = 2;
@@ -38,6 +32,10 @@ const RAIL_RADIUS = 0.06;
 const CURTAIN_THICKNESS = 0.06;
 
 const TABLE_TOP = 1.1;
+
+const JELLY_POSITION = [-3, 2, 2.5] as const;
+/** 1.25 × the jelly's vertex spacing, so the napkin's vertices can't slip between its. */
+const NAPKIN_ON_JELLY = { thickness: 0.15, group: 1 };
 
 /** Paints `geometry` in bands of `colors`, by its first texture coordinate. */
 const paintBands = (
@@ -260,11 +258,11 @@ const Tablecloth = ({ onCreate }: { onCreate: Register }) => {
   );
 };
 
-const Jelly = ({ onCreate }: { onCreate: Register }) => {
-  const geometry = useMemo(() => new BoxGeometry(1.2, 1.2, 1.2, 5, 5, 5), []);
+const Jelly = ({ onCreate, apart }: { onCreate: Register; apart: boolean }) => {
+  const geometry = useMemo(() => new BoxGeometry(1.2, 1.2, 1.2, 10, 10, 10), []);
 
   const [ref, api] = useSoftBody(geometry, {
-    position: [-3, 2, 2.5],
+    position: [...JELLY_POSITION],
     pressure: 40,
     mass: 2,
     // Dihedral bending remembers the cube's edges, so a squashed jelly springs
@@ -272,6 +270,7 @@ const Jelly = ({ onCreate }: { onCreate: Register }) => {
     bend: "dihedral",
     bendCompliance: 1e-3,
     friction: 0.8,
+    selfCollision: apart ? NAPKIN_ON_JELLY : undefined,
   });
 
   useRegistered(api, onCreate);
@@ -288,26 +287,28 @@ const Jelly = ({ onCreate }: { onCreate: Register }) => {
   );
 };
 
-interface Shot {
-  id: number;
-  position: Vec3Tuple;
-  velocity: Vec3Tuple;
-}
+const Napkin = ({ onCreate, apart }: { onCreate: Register; apart: boolean }) => {
+  const geometry = useMemo(
+    () =>
+      paintBands(new PlaneGeometry(0.9, 0.9, 9, 9), ["#f1c40f", "#ecf0f1", "#f1c40f"], "v").rotateX(
+        -Math.PI / 2,
+      ),
+    [],
+  );
 
-const Ball = ({ shot }: { shot: Shot }) => {
-  const [ref] = useSphere({
-    radius: SHOT_RADIUS,
-    position: shot.position,
-    initialVelocity: shot.velocity,
-    motionType: "dynamic",
-    mass: 3,
-    motionQuality: "linearCast",
+  const [ref, api] = useSoftBody(geometry, {
+    position: [JELLY_POSITION[0], JELLY_POSITION[1] + 1.4, JELLY_POSITION[2]],
+    mass: 0.3,
+    bendCompliance: 0.01,
+    facesDoubleSided: true,
+    selfCollision: apart ? NAPKIN_ON_JELLY : undefined,
   });
 
+  useRegistered(api, onCreate);
+
   return (
-    <mesh ref={ref} castShadow>
-      <sphereGeometry args={[SHOT_RADIUS, 16, 16]} />
-      <meshStandardMaterial color="#d0d3d4" metalness={0.5} roughness={0.3} />
+    <mesh ref={ref} geometry={api?.geometry} castShadow receiveShadow>
+      <meshStandardMaterial vertexColors side={DoubleSide} roughness={0.9} />
     </mesh>
   );
 };
@@ -330,67 +331,11 @@ const Marker = ({ point }: { point: Vector3 }) => {
   );
 };
 
-/** A click (not a drag, which orbits) throws a ball from the camera. */
-const useShots = () => {
-  const canvas = useThree((state) => state.gl.domElement);
-  const camera = useThree((state) => state.camera);
-  const raycaster = useThree((state) => state.raycaster);
-  const [shots, setShots] = useState<Shot[]>([]);
-  const nextID = useRef(0);
-
-  useEffect(() => {
-    const down = { x: 0, y: 0 };
-
-    const onDown = (event: PointerEvent) => {
-      down.x = event.clientX;
-      down.y = event.clientY;
-    };
-
-    const onUp = (event: PointerEvent) => {
-      const travel = Math.hypot(event.clientX - down.x, event.clientY - down.y);
-      if (travel > CLICK_SLOP) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-
-      raycaster.setFromCamera(
-        new Vector2(
-          ((event.clientX - rect.left) / rect.width) * 2 - 1,
-          -((event.clientY - rect.top) / rect.height) * 2 + 1,
-        ),
-        camera,
-      );
-      const origin = raycaster.ray.origin
-        .clone()
-        .addScaledVector(raycaster.ray.direction, 1);
-      const velocity = raycaster.ray.direction.clone().multiplyScalar(SHOT_SPEED);
-      nextID.current += 1;
-      const shot: Shot = {
-        id: nextID.current,
-        position: [origin.x, origin.y, origin.z],
-        velocity: [velocity.x, velocity.y, velocity.z],
-      };
-      setShots((current) => [
-        ...current.slice(Math.max(0, current.length - (SHOT_CAP - 1))),
-        shot,
-      ]);
-    };
-
-    canvas.addEventListener("pointerdown", onDown);
-    canvas.addEventListener("pointerup", onUp);
-
-    return () => {
-      canvas.removeEventListener("pointerdown", onDown);
-      canvas.removeEventListener("pointerup", onUp);
-    };
-  }, [canvas, camera, raycaster]);
-
-  return shots;
-};
-
 export const Cloth = () => {
   const [cloths, setCloths] = useState<SoftBodyApi[]>([]);
   const [hits, setHits] = useState<Hit[]>([]);
   const [round, setRound] = useState(0);
+  const [apart, setApart] = useState(true);
   const hitID = useRef(0);
 
   const register = useMemo<Register>(
@@ -427,7 +372,8 @@ export const Cloth = () => {
         position={[2.5, 3, 2.5]}
         onCreate={register}
       />
-      <Jelly key={`jelly-${round}`} onCreate={register} />
+      <Jelly key={`jelly-${round}-${apart}`} onCreate={register} apart={apart} />
+      <Napkin key={`napkin-${round}-${apart}`} onCreate={register} apart={apart} />
 
       {shots.map((shot) => (
         <Ball key={shot.id} shot={shot} />
@@ -441,9 +387,15 @@ export const Cloth = () => {
         curtain · geodesic LRA
       </Tag>
       <Tag position={[6, TABLE_TOP + 2.6, 0]}>tablecloth · vertexRadius</Tag>
+      <Tag position={[JELLY_POSITION[0], JELLY_POSITION[1] + 1.5, JELLY_POSITION[2]]}>
+        napkin on jelly · selfCollision group
+      </Tag>
 
       <Controls position={[6, 4.6, 0]}>
         <button onClick={() => setRound((count) => count + 1)}>drop again</button>
+        <button onClick={() => setApart((value) => !value)}>
+          self-collision: {apart ? "on" : "off"}
+        </button>
       </Controls>
       <Hud position={[0, 7.5, 0]}>
         {cloths.length} soft bodies · {vertices} vertices

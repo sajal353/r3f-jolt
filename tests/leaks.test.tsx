@@ -4,8 +4,12 @@ import type Jolt from "jolt-physics";
 import {
   Bone,
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
+  CatmullRomCurve3,
   Group,
+  Matrix4,
+  Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
   Skeleton,
@@ -56,6 +60,8 @@ import { useHeightField } from "@/Jolt/useHeightField";
 import { WaterVolume } from "@/Jolt/WaterVolume";
 import { useSoftBody } from "@/Jolt/useSoftBody";
 import { useSoftBodyContactListener } from "@/Jolt/useSoftBodyContactListener";
+import { useRope } from "@/Jolt/useRope";
+import { useHair } from "@/Jolt/useHair";
 import { PhysicsDebug } from "@/Jolt/PhysicsDebug";
 import {
   addBodies,
@@ -992,6 +998,272 @@ const Stated = () => {
   return null;
 };
 
+const SelfColliding = () => {
+  const frame = useRef(0);
+  const [shown, setShown] = useState(true);
+  const together = { thickness: 0.15, group: 9 };
+  useSoftBody(jellyGeometry, { position: [0, 0.5, 0], pressure: 40, selfCollision: together });
+  useRope({
+    points: [
+      [-1, 2, 0],
+      [1, 2, 0],
+    ],
+    segments: 16,
+    selfCollision: { thickness: 0.1 },
+  });
+
+  useFrame(function toggleMember() {
+    frame.current += 1;
+    if (frame.current % 15 === 0) setShown((value) => !value);
+  });
+
+  return shown ? <Napkin selfCollision={together} /> : null;
+};
+
+const Napkin = ({ selfCollision }: { selfCollision: { thickness: number; group: number } }) => {
+  useSoftBody(clothGeometry, { position: [0, 1.5, 0], selfCollision });
+  return null;
+};
+
+const Ropes = () => {
+  const frame = useRef(0);
+  const [shown, setShown] = useState(true);
+  const [, hanging] = useRope({
+    stateId: 40,
+    points: [
+      [-1, 3, 0],
+      [1, 3, 0],
+    ],
+    segments: 12,
+    pinned: "both",
+    lra: "geodesic",
+    wind: [2, 0, 0],
+    debug: true,
+  });
+  const [, curled] = useRope({
+    stateId: 41,
+    points: [
+      [2, 2, 0],
+      [2.3, 2.3, 0],
+      [2.6, 2, 0],
+    ],
+    segments: 8,
+    pinned: "start",
+    clamp: true,
+    curl: true,
+    floats: 1,
+    render: "ribbon",
+  });
+  const [braid] = useState(() => new BoxGeometry(0.05, 0.05, 1, 1, 1, 10).translate(0, 0, 0.5));
+  const [, bent] = useRope({
+    stateId: 43,
+    points: [
+      [3, 2, 0],
+      [4, 2, 0],
+    ],
+    segments: 10,
+    pinned: "start",
+    render: braid,
+    smoothing: 2,
+    renderRadius: 0.05,
+  });
+  const [, links] = useRope({
+    stateId: 44,
+    points: [
+      [5, 2, 0],
+      [6, 2, 0],
+    ],
+    segments: 10,
+    pinned: "start",
+    render: "none",
+  });
+  const [matrix] = useState(() => new Matrix4());
+
+  useFrame(function exerciseRopes() {
+    frame.current += 1;
+    if (frame.current % 15 === 0) setShown((value) => !value);
+    if (!hanging || !curled || !bent || !links) return;
+    links.getSegmentMatrix(frame.current % links.segmentCount, matrix);
+    hanging.getRotation(frame.current % hanging.segmentCount);
+    hanging.length();
+    hanging.pin(6, frame.current % 10 < 5);
+    hanging.setWind(frame.current % 20 < 10 ? [4, 0, 0] : [0, 0, 0]);
+    if (frame.current % 25 === 0) curled.setEnabled(false);
+    if (frame.current % 25 === 5) curled.setEnabled(true);
+    if (frame.current % 10 === 0) curled.restoreState(curled.saveState());
+  });
+
+  return shown ? <Tether /> : null;
+};
+
+const Tether = () => {
+  useRope({
+    stateId: 42,
+    curve: new CatmullRomCurve3([new Vector3(-2, 1, 1), new Vector3(0, 2, 1), new Vector3(2, 1, 1)]),
+    pinned: [0],
+    debug: true,
+    render: "line",
+  });
+  return null;
+};
+
+type Crate = ReturnType<typeof useBox>[1];
+
+const TowedCrate = ({ onReady }: { onReady: (crate: Crate) => void }) => {
+  const [, crate] = useBox({ size: [0.4, 0.4, 0.4], position: [3, 1, 3], motionType: "dynamic" });
+  useEffect(() => {
+    onReady(crate);
+    return () => onReady(undefined);
+  }, [crate, onReady]);
+  return null;
+};
+
+const TowingRope = ({ crate }: { crate: Crate }) => {
+  useRope({
+    points: [
+      [0, 2, 3],
+      [3, 1.2, 3],
+    ],
+    segments: 10,
+    attach: { start: { body: null, point: [0, 2, 3] }, end: { body: crate, point: [0, 0.2, 0] } },
+  });
+  return null;
+};
+
+/**
+ * Tied ropes torn down rope first (phase 1), body first (phase 3) and both at
+ * once (unmount), retied to a body that comes back, and switched between bodies.
+ */
+const TiedRopes = () => {
+  const frame = useRef(0);
+  const [phase, setPhase] = useState(0);
+  const [towed, setTowed] = useState<Crate>();
+  const [, carried] = useBox({ size: [0.4, 0.4, 0.4], position: [-3, 1, 3], motionType: "dynamic" });
+  const [, leader] = useBox({
+    size: [0.4, 0.4, 0.4],
+    position: [-1, 1, 3],
+    motionType: "kinematic",
+    stateId: 45,
+  });
+  useRope({
+    stateId: 46,
+    points: [
+      [-1, 1.2, 3],
+      [-1, 2, 3],
+    ],
+    segments: 6,
+    attach: {
+      start: { body: phase % 4 === 1 ? towed : leader, point: [0, 0.2, 0] },
+      end: { body: carried, point: [0, 0.2, 0] },
+      stateId: 47,
+    },
+  });
+
+  useFrame(function exerciseTies() {
+    frame.current += 1;
+    leader?.setLinearVelocity([Math.sin(frame.current / 10), 0, 0]);
+    if (frame.current % 12 === 0) setPhase((value) => value + 1);
+  });
+
+  return (
+    <>
+      {phase % 4 !== 3 && <TowedCrate onReady={setTowed} />}
+      {phase % 4 !== 1 && <TowingRope crate={towed} />}
+    </>
+  );
+};
+
+const createScalp = () => {
+  const geometry = new BoxGeometry(0.4, 0.4, 0.4);
+  const count = geometry.getAttribute("position").count;
+  const slots = Array.from({ length: count * 4 }, (_, index) => (index % 4 === 0 ? 1 : 0));
+  geometry.setAttribute("skinIndex", new BufferAttribute(new Float32Array(slots), 4));
+  geometry.setAttribute("skinWeight", new BufferAttribute(new Float32Array(slots), 4));
+  const base = new Bone();
+  const neck = new Bone();
+  neck.position.set(0, 0.1, 0);
+  base.add(neck);
+  const scalp = new SkinnedMesh(geometry);
+  scalp.add(base);
+  scalp.bind(new Skeleton([base, neck]));
+  scalp.position.set(2, 2, -2);
+  scalp.updateMatrixWorld(true);
+  const nod = (angle: number) => {
+    neck.rotation.z = angle;
+  };
+  return { scalp, nod };
+};
+
+const swayingGroup = () => {
+  const group = new Group();
+  const sway = (x: number) => {
+    group.position.x = x;
+  };
+  return { group, sway };
+};
+
+const crownOnly = (_point: Vector3, normal: Vector3) => normal.y > 0.5;
+
+const ScalpHair = ({ scalp }: { scalp: SkinnedMesh }) => {
+  useHair({
+    root: { scalp },
+    grow: { mesh: scalp, count: 8, length: 0.3, segments: 4, where: crownOnly },
+    maxDistance: (along) => along * 0.2,
+    render: "tube",
+    debug: true,
+  });
+  return null;
+};
+
+/** Hair on an object, a body and a skinned scalp, the scalp's mounted and unmounted. */
+const Hair = () => {
+  const frame = useRef(0);
+  const [shown, setShown] = useState(true);
+  const [rig] = useState(createScalp);
+  const [{ group, sway }] = useState(swayingGroup);
+  const [ball] = useState(() => new Mesh(new SphereGeometry(0.2, 8, 6)));
+  const [block] = useState(() => new Mesh(new BoxGeometry(0.4, 0.4, 0.4)));
+  const [, head] = useBox({
+    size: [0.4, 0.4, 0.4],
+    position: [-2, 2, -2],
+    motionType: "kinematic",
+    stateId: 50,
+  });
+  const [, onObject] = useHair({
+    root: { object: group },
+    grow: {
+      mesh: ball,
+      count: 10,
+      length: 0.25,
+      curl: { radius: 0.02, turns: 2 },
+      where: crownOnly,
+    },
+    render: "ribbon",
+    wind: [1, 0, 0],
+  });
+  const [, onBody] = useHair({
+    stateId: 51,
+    root: { body: head },
+    grow: { mesh: block, count: 6, length: 0.3, where: crownOnly },
+    render: { count: 200, lod: { near: 1, far: 5 } },
+    hairFriction: 0.3,
+    debug: true,
+  });
+
+  useFrame(function exerciseHair() {
+    frame.current += 1;
+    sway(Math.sin(frame.current / 8));
+    rig.nod(Math.sin(frame.current / 6));
+    head?.setLinearVelocity([Math.cos(frame.current / 9), 0, 0]);
+    if (frame.current % 15 === 0) setShown((value) => !value);
+    if (frame.current % 20 === 0) onObject?.snapToRoots();
+    if (frame.current % 10 === 0) onBody?.getStrand(frame.current % onBody.strandCount);
+    if (frame.current % 25 === 0) onBody?.restoreState(onBody.saveState());
+  });
+
+  return shown ? <ScalpHair scalp={rig.scalp} /> : null;
+};
+
 const cycles = async (element: React.ReactElement, frames: number) => {
   const module = await loadDebugModule();
 
@@ -1044,6 +1316,30 @@ describe("mount/unmount leak checks", () => {
 
   it("soft bodies, their contacts, wind, water and debug leave the heap flat across cycles", async () => {
     const { baseline, after } = await cycles(<SoftBodies />, 80);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("useRope, its tethers, wind, water, debug and each way of drawing leave the heap flat across cycles", async () => {
+    const { baseline, after } = await cycles(<Ropes />, 80);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("self-collision joining and leaving a group leaves the heap flat across cycles", async () => {
+    const { baseline, after } = await cycles(<SelfColliding />, 80);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("ropes tied to bodies leave the heap flat, whichever goes first", async () => {
+    const { baseline, after } = await cycles(<TiedRopes />, 100);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("useHair on an object, a body and a scalp leaves the heap flat across cycles", async () => {
+    const { baseline, after } = await cycles(<Hair />, 80);
     expect(after).toBe(baseline);
     expectNoAsserts();
   });

@@ -689,6 +689,33 @@ describe("mass properties", () => {
     expectNoAsserts();
   });
 
+  it("keeps a small but valid inertia", async () => {
+    const Bead = () => {
+      const [, api] = useBox({
+        size: [0.02, 0.02, 0.02],
+        position: [0, 5, 0],
+        motionType: "dynamic",
+        massProperties: { mass: 0.01, inertia: [1e-7, 2e-7, 3e-7] },
+      });
+      usePublished("bead", api);
+      return null;
+    };
+
+    const renderer = await renderPhysics(<Bead />);
+    await step(renderer, 2);
+
+    // jolt-physics 1.1.1 swapped this for a 1 m sphere's, 0.004 kg·m².
+    const diagonal = taken<BodyApi<Jolt.Shape>>("bead").body.GetMotionProperties().GetInverseInertiaDiagonal();
+    const inertia = [1 / diagonal.GetX(), 1 / diagonal.GetY(), 1 / diagonal.GetZ()].sort((a, b) => a - b);
+
+    expect(inertia[0] / 1e-7).toBeCloseTo(1, 3);
+    expect(inertia[1] / 2e-7).toBeCloseTo(1, 3);
+    expect(inertia[2] / 3e-7).toBeCloseTo(1, 3);
+
+    await unmount(renderer);
+    expectNoAsserts();
+  });
+
   it("survives a rescale that would otherwise recompute it from density", async () => {
     const Weighted = () => {
       const [, api] = useBox({

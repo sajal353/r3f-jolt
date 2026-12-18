@@ -21,6 +21,7 @@ import {
 import { useDistanceConstraint } from "@/Jolt/useDistanceConstraint";
 import { useInstancedBodies } from "@/Jolt/useInstancedBodies";
 import { useSoftBody } from "@/Jolt/useSoftBody";
+import { useRope } from "@/Jolt/useRope";
 import { useCar, type CarApi } from "@/Jolt/useCar";
 import { useCharacter, type CharacterApi } from "@/Jolt/useCharacter";
 import { useCharacterModel } from "@/Jolt/useCharacterModel";
@@ -374,6 +375,60 @@ describe("filtered and per-object snapshots", () => {
     expectNoAsserts();
   });
 
+  it("restores a world in parts, as a whole restore would put its bodies", async () => {
+    const renderer = await mountPile();
+    await step(renderer, 20);
+    const api = getApi();
+    // A body's whole motion state; the snapshot's header also holds the clock,
+    // which a filtered restore leaves alone.
+    const motion = () =>
+      ["a", "b", "c", "d"].map((name) => {
+        const body = bodies.get(name)!.body;
+        const linear = body.GetLinearVelocity();
+        const angular = body.GetAngularVelocity();
+        const rotation = body.GetRotation();
+        return [
+          ...position(name),
+          rotation.GetX(),
+          rotation.GetY(),
+          rotation.GetZ(),
+          rotation.GetW(),
+          linear.GetX(),
+          linear.GetY(),
+          linear.GetZ(),
+          angular.GetX(),
+          angular.GetY(),
+          angular.GetZ(),
+          body.IsActive(),
+        ];
+      });
+    const whole = api.saveState();
+    const shares = [[0, 1], [2], [3, 4]];
+    const parts = shares.map((ids) => api.saveState({ body: (id) => ids.includes(id) }));
+    const saved = { c: position("c"), d: position("d") };
+
+    await step(renderer, 30);
+    api.restoreState(whole);
+    const expected = motion();
+
+    await step(renderer, 30);
+    for (const part of parts) api.restoreState(part);
+    expect(motion()).toEqual(expected);
+
+    // Stepping between parts is allowed: each leaves a world that steps.
+    await step(renderer, 30);
+    for (const part of parts) {
+      api.restoreState(part);
+      await step(renderer, 1);
+    }
+    api.restoreState(parts[2]);
+    expect(position("c")).toEqual(saved.c);
+    expect(position("d")).toEqual(saved.d);
+
+    await unmount(renderer);
+    expectNoAsserts();
+  });
+
   it("saves one body, and refuses another body's bytes", async () => {
     const renderer = await mountPile();
     await step(renderer, 20);
@@ -628,6 +683,28 @@ const FailingSwarm = ({ failAt }: { failAt?: number }) => {
   );
 };
 
+const refuseOverride = () => {
+  throw new Error("override refused the soft body");
+};
+
+const OverriddenCloth = () => {
+  const [geometry] = useState(() => new PlaneGeometry(1, 1, 4, 4));
+  useSoftBody(geometry, { position: [6, 2, 6], settingsOverride: refuseOverride });
+  return null;
+};
+
+const OverriddenRope = () => {
+  useRope({
+    points: [
+      [6, 2, -6],
+      [7, 2, -6],
+    ],
+    segments: 8,
+    settingsOverride: refuseOverride,
+  });
+  return null;
+};
+
 /** A crouching capsule of no radius, which Jolt refuses after the standing one is built. */
 const Squashed = () => {
   useCharacter({
@@ -785,6 +862,19 @@ describe("a refused hook leaves nothing behind", () => {
 
     error.mockRestore();
     await unmount(result.renderer);
+    expectNoAsserts();
+  });
+
+  it("a soft body or rope whose settingsOverride throws", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const refused of [<OverriddenCloth key="cloth" />, <OverriddenRope key="rope" />]) {
+      const result = await mountBeside(refused);
+      expect(result.refusal).toContain("override refused the soft body");
+      expect(result.bodiesLeft).toBe(0);
+      expect(result.heapLost).toBeLessThanOrEqual(0);
+      await unmount(result.renderer);
+    }
+    error.mockRestore();
     expectNoAsserts();
   });
 

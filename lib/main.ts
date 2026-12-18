@@ -72,6 +72,31 @@ export {
   type LRAType,
   type SoftBodySkinOptions,
 } from "@/Jolt/useSoftBody";
+export type {
+  SoftBodyBaseApi,
+  SoftBodyBodyOptions,
+} from "@/Jolt/internal/softBodyLifecycle";
+export type { SelfCollisionOptions } from "@/Jolt/internal/softCollision";
+export {
+  useRope,
+  type UseRopeOptions,
+  type RopeApi,
+  type RopePin,
+  type RopeAttach,
+  type RopeAttachment,
+  type AttachBody,
+} from "@/Jolt/useRope";
+export type { StrandRender } from "@/Jolt/internal/strandGeometry";
+export {
+  useHair,
+  type UseHairOptions,
+  type HairApi,
+  type HairRoot,
+  type HairRender,
+  type HairGrowth,
+  type HoldDistance,
+  type HairStrandsRender,
+} from "@/Jolt/useHair";
 export { useSoftBodyContactListener } from "@/Jolt/useSoftBodyContactListener";
 export type {
   CharacterContactHandlers,

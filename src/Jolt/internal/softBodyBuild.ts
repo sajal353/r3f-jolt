@@ -24,7 +24,9 @@ export type BendType = "none" | "distance" | "dihedral";
 export type LRAType = "none" | "euclidean" | "geodesic";
 
 export interface SoftBodyConstraintOptions {
+  /** Edge give. Default `1e-5` × a vertex's inverse mass; `0` is rigid. */
   compliance?: number;
+  /** Default as `compliance`. */
   shearCompliance?: number;
   bendCompliance?: number;
   bend?: BendType;
@@ -121,6 +123,13 @@ const pinnedVertices = (
   return result;
 };
 
+/**
+ * A fine sheet with rigid edges has more constraints than freedom, and Jolt's
+ * solver feeds the excess back until the sheet explodes. This much give per
+ * unit of a vertex's inverse mass keeps it calm at any mass.
+ */
+const DEFAULT_COMPLIANCE_PER_INVERSE_MASS = 1e-5;
+
 const bendTypeOf = (jolt: JoltModule, bend: BendType) =>
   bend === "none"
     ? jolt.SoftBodySharedSettings_EBendType_None
@@ -201,13 +210,11 @@ export const createSharedSettings = (
     jolt.destroy(entry);
   }
 
-  // Jolt's own defaults stand for anything left out: rigid edges and shear,
-  // free bending, no tethers.
+  // Jolt's own defaults stand for the rest: free bending, no tethers.
   const attributes = new jolt.SoftBodySharedSettingsVertexAttributes();
-  if (compliance !== undefined) attributes.mCompliance = compliance;
-  if (shearCompliance !== undefined) {
-    attributes.mShearCompliance = shearCompliance;
-  }
+  const give = DEFAULT_COMPLIANCE_PER_INVERSE_MASS * inverseMass;
+  attributes.mCompliance = compliance ?? give;
+  attributes.mShearCompliance = shearCompliance ?? give;
   if (bendCompliance !== undefined) attributes.mBendCompliance = bendCompliance;
   if (lra !== undefined) attributes.mLRAType = lraTypeOf(jolt, lra);
   if (lraMaxDistanceMultiplier !== undefined) {

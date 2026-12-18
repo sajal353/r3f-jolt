@@ -14,6 +14,7 @@ import {
   renderPhysics,
   step,
   unmount,
+  updatePhysics,
 } from "./harness";
 import { loadMannequin, playAt } from "./mannequin";
 
@@ -101,16 +102,26 @@ describe("useRagdoll", () => {
 
   it("returns the world's body count to baseline on unmount", async () => {
     const { scene } = await loadMannequin();
+    held.ragdoll = undefined;
     const renderer = await renderPhysics(<Floor />);
-    const baseline = getApi().physicsSystem.GetNumBodies();
-    await unmount(renderer);
-
-    const again = await mount(scene);
-    expect(getApi().physicsSystem.GetNumBodies()).toBe(baseline + 16);
+    // Counted while the world lives: an unmounted <Physics> frees it.
     const system = getApi().physicsSystem;
-    await unmount(again);
+    const baseline = system.GetNumBodies();
 
-    expect(system.GetNumBodies()).toBe(0);
+    await updatePhysics(
+      renderer,
+      <>
+        <Floor />
+        <Mannequin scene={scene} />
+      </>,
+    );
+    await step(renderer, 1);
+    expect(system.GetNumBodies()).toBe(baseline + 16);
+
+    await updatePhysics(renderer, <Floor />);
+    expect(system.GetNumBodies()).toBe(baseline);
+
+    await unmount(renderer);
     expectNoAsserts();
   });
 
