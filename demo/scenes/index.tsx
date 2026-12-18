@@ -72,6 +72,7 @@ import { Cloth } from "./systems/Cloth";
 import { RopeScene } from "./systems/Rope";
 import { RopeTies } from "./systems/RopeTies";
 import { TowCable } from "./systems/TowCable";
+import { Hair } from "./systems/Hair";
 import { RagdollScene } from "./systems/Ragdoll";
 import { RagdollFitScene } from "./systems/RagdollFit";
 import { RagdollCharacterScene } from "./systems/RagdollCharacter";
@@ -96,6 +97,8 @@ export interface Scene {
   timeStep?: number | "vary";
   /** `"independent"` leaves the world still until the scene steps it itself. */
   updateLoop?: "follow" | "independent" | "fixed";
+  /** Shows what it demonstrates is experimental and may change in a minor release. */
+  experimental?: boolean;
 }
 
 export interface Category {
@@ -953,6 +956,22 @@ export const categories: Category[] = [
         ),
       },
       {
+        name: "Hair",
+        Component: Hair,
+        hook: "useHair",
+        experimental: true,
+        hint: (
+          <>
+            220 guide strands grown on the mannequin&apos;s scalp with{" "}
+            <code>grow</code>, riding its skin through <code>root: {"{ scalp }"}</code>,
+            draw 7 000 strands built on the GPU (<code>render: {"{ count }"}</code>,
+            a material through <code>patchMaterial</code>). Head and shoulders are
+            kinematic colliders on the skeleton. <code>hairFriction</code> moves
+            neighbouring strands together; <code>guides</code> shows what is simulated.
+          </>
+        ),
+      },
+      {
         name: "Car",
         Component: Car,
         hook: "useCar",
@@ -1160,6 +1179,7 @@ export const categories: Category[] = [
         name: "Rollback",
         Component: RollbackNetcode,
         hook: 'useRollback, updateLoop="fixed"',
+        experimental: true,
         hint: (
           <>
             Two worlds, each on its own clock, that hear of the other's input{" "}

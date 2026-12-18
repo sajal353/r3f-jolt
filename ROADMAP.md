@@ -276,16 +276,16 @@ Verified: `Body.ApplyBuoyancyImpulse` and `BodyInterface.ApplyBuoyancyImpulse(bo
 
 ### Hair
 
-- [x] `useHair` taking guide strands, from a groom export or generated from a scalp mesh. **Amended:** a groom export comes in as polylines the app converts; growth is seeded, so the same seed grows the same hair
+- [x] `useHair` taking guide strands, from a groom export or generated from a scalp mesh. **Amended:** a groom export comes in as polylines the app converts; growth is seeded, so the same seed grows the same hair. Marked experimental: it may change in a minor release
 - [x] Root pinning to a skeleton bone, reusing the 0.4.0 skeleton bridge. **Amended:** through the skinned-cloth skin driver rather than the ragdoll's: a root follows any object's world matrix, a bone included, or a rigid body
 - [x] `mSkinnedConstraints` + `SkinVertices()` as an alternative binding, keeping strands near an animated shape. **Amended:** every root is held this way; `maxDistance` extends it along the strand
 - [x] LRA constraints (`ELRAType_EuclideanDistance` / `GeodesicDistance`) to stop strands stretching under fast head motion — the classic hair failure mode
 - [x] Roots skinned to a scalp **mesh**, alongside pinning to a bone
-- [ ] Guide-strand → rendered-strand interpolation, so a few hundred simulated strands drive thousands of rendered ones
-- [ ] Collision against the character's own colliders without strands catching
-- [ ] Environment collision: expect convex-hull and compound shapes to behave best — upstream's hair system supports only those
-- [ ] Hair-vs-hair collision by accumulating average velocity in a grid and driving strands from it — the technique upstream's GPU system uses, and the affordable alternative to the self-collision below
-- [ ] Self-collision: document as expensive and usually not worth enabling
+- [x] Guide-strand → rendered-strand interpolation, so a few hundred simulated strands drive thousands of rendered ones
+- [x] Collision against the character's own colliders without strands catching. **Amended:** through a collision group whose table disables hair against neck and shoulders
+- [x] Environment collision: expect convex-hull and compound shapes to behave best — upstream's hair system supports only those. **Amended:** documented; hair collides with any shape at its `radius`
+- [x] Hair-vs-hair collision by accumulating average velocity in a grid and driving strands from it — the technique upstream's GPU system uses, and the affordable alternative to the self-collision below. **Amended:** `hairFriction`, on the CPU before each step
+- [x] Self-collision: document as expensive and usually not worth enabling
 
 ### Rendering
 
@@ -293,9 +293,9 @@ The bulk of the work is here, not in the simulation.
 
 - [x] Tube geometry per strand, oriented from `GetRodRotation(i)` — a distance chain has no frame, so its tubes twist arbitrarily
 - [x] Camera-facing ribbon mode for hair cards
-- [ ] Instanced strand rendering, thousands of strands in a handful of draw calls
+- [x] Instanced strand rendering, thousands of strands in a handful of draw calls. **Amended:** one draw call, not instancing: every strand is in one geometry whose ribbons the vertex shader builds from a texture of the guides, through `patchMaterial`
 - [x] Allocation-free per-frame update: heap views straight into `BufferAttribute`s, matching the 0.4.0 soft-body sync discipline. **Amended:** through the interpolated vertex tracker, as cloth is drawn, rather than straight from the heap; nothing is uploaded while a rope sleeps
-- [ ] Optional LOD: fewer simulated segments and interpolated strands with distance
+- [x] Optional LOD: fewer simulated segments and interpolated strands with distance. **Amended:** drawn strands only; simulated segments are fixed at mount, so fewer means a remount with fewer `segments`
 
 ### Self-collision
 
@@ -312,7 +312,7 @@ Jolt soft bodies collide only with rigid bodies: cloth folding onto itself passe
 - [x] Test hair roots track a bone exactly while tips lag. **Amended:** exactly for a rigid-body root, read where it will be as the step ends; an object root is read as the step runs, as skinned cloth is
 - [x] Test strands do not stretch beyond the LRA limit under a fast root snap
 - [x] Test per-frame strand update allocates nothing across N frames
-- [ ] Demo: character with simulated hair plus a tow cable between two vehicles
+- [x] Demo: character with simulated hair plus a tow cable between two vehicles. **Amended:** two scenes, Systems › Hair and Systems › Tow cable
 
 ---
 

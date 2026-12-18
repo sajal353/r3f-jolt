@@ -1111,24 +1111,42 @@ The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `segmentCount`, `restLe
 
 ## Hair
 
-`useHair(options)` simulates guide strands as Cosserat rods, all in one soft body, their roots following a head.
+> **Experimental.** `useHair` and everything on it may change in a minor release.
+
+`useHair(options)` simulates guide strands as Cosserat rods, all in one soft body, their roots following a head, and draws many more strands between them on the GPU.
 
 ```tsx
 const [ref, hair] = useHair({
-  root: { object: headBone },
-  grow: { mesh: scalp, count: 200, length: 0.25, where: (point, normal) => normal.y > 0.3 },
+  root: { scalp: headMesh },
+  grow: { mesh: headMesh, count: 200, length: 0.3, fall: 0.8, where: (point, normal) => normal.y > 0.3 },
+  render: { count: 6000, width: 0.0007 },
+  hairFriction: 0.25,
 });
+
+return (
+  <group ref={ref}>
+    {hair && (
+      <mesh geometry={hair.geometry} customDepthMaterial={hair.depthMaterial ?? undefined} castShadow>
+        <meshStandardMaterial color="#4a2e1c" side={DoubleSide} onUpdate={hair.patchMaterial} />
+      </mesh>
+    )}
+  </group>
+);
 ```
 
-Read at mount: `root`, `strands` (polylines, root first, xyz per vertex, in the root's space) or `grow` (`mesh`, `count`, `length`, `segments` (`8`), `fall` (`0.5`), `curl: { radius, turns }`, `seed` (`1`), `where(position, normal)`), `stretchCompliance` (`0`), `bendCompliance` (`10`), `curl` (on), `mass` (total; 1 g a vertex by default), `lra` (`"geodesic"`), `lraMaxDistanceMultiplier` (`1.05`), `maxDistance`, `render` (`"line"` · `"ribbon"` · `"tube"` · `"none"`), `radialSegments` (`4`), `stateId` and the soft-body body options. Live: `radius` (`0.004`), `renderRadius`, `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`).
+Read at mount: `root`, `strands` (polylines, root first, xyz per vertex, in the root's space) or `grow` (`mesh`, `count`, `length`, `segments` (`8`), `fall` (`0.5`), `curl: { radius, turns }`, `seed` (`1`), `where(position, normal)`), `stretchCompliance` (`0`), `bendCompliance` (`10`), `curl` (on), `mass` (total; 1 g a vertex by default), `lra` (`"geodesic"`), `lraMaxDistanceMultiplier` (`1.05`), `maxDistance`, `render` (`"line"` · `"ribbon"` · `"tube"` · `"none"` · `{ count, width, tipWidth, clump, smoothing, seed, lod }`), `radialSegments` (`4`), `stateId` and the soft-body body options. Live: `radius` (`0.004`), `renderRadius`, `render`'s `width` (`0.0008`), `tipWidth`, `clump` (`0.3`), `hairFriction`, `hairFrictionCell`, `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`).
 
-The api: `body`, `geometry`, `debugMesh`, `strandCount`, `getStrand(i, target?)`, `snapToRoots()` and the soft-body members.
+The api: `body`, `geometry`, `debugMesh`, `strandCount`, `getStrand(i, target?)`, `snapToRoots()`, `patchMaterial(material)`, `depthMaterial` and the soft-body members.
 
 - **`root`** is what the roots follow: `{ object }`, any object's world matrix, such as a bone; `{ body }`, a rigid body or a body hook's api; or `{ scalp }`, a skinned mesh, each strand riding the skin under its root. The hair is built once the root is there, and rebuilt if it changes.
 - **Roots are held by Jolt's skinned constraints**: the root vertex and the one after it exactly, so a strand turns with its root; the rest swing. **`maxDistance`** (metres, or a function of the distance along the strand and its length) also keeps every vertex that close to where its root carries its built shape, for hair that keeps a style.
 - **`grow`** grows strands on a mesh's surface as modelled, roots spread by area from a seeded generator: the same seed grows the same hair. `fall` bends them from the surface normal towards the ground, `where` keeps roots off the face.
 - **Tethers** (`lra`) tie every vertex to its root, so a strand cannot stretch however fast the head moves.
 - **Compliance works against vertex mass**: hair is 1 g a vertex, which is why its `bendCompliance` default is 10 where a rope's is 0.01. Scale it with `mass`.
+- **Drawn strands.** `render: { count }` draws that many strands in one draw call, each blended from a guide and its two nearest, curved through their points (`smoothing`, default 2 points between) and gathered onto its own guide towards the tip by `clump`. Only the guides' points go to the GPU each frame, as a float texture; the ribbons are spread facing the camera in the vertex shader. `patchMaterial(material)` makes any built-in material draw them (pass it as `onUpdate` or `ref`); `depthMaterial` goes on the mesh's `customDepthMaterial` so they cast shadows. Every guide needs the same number of points; grown hair has. `width` and `tipWidth` are half-widths in metres. `geometry` holds the strands' layout, not positions: its bounds are kept around the guides.
+- **`lod: { near, far, minFraction }`** draws all strands within `near` metres of the camera and `minFraction` (`0.1`) of them beyond `far`. The simulated guides do not change; remount with fewer `segments` for that.
+- **`hairFriction`** stands in for hair against hair: before each step every vertex's velocity is pulled that far, 0 to 1, towards the average of the vertices in its cell of `hairFrictionCell` metres (default the mean segment length), so a clump moves as one. Strands do not otherwise collide with each other; doing that is expensive and rarely worth it.
+- **Colliders.** Hair collides with rigid bodies at `radius`. Give the hair and a character's neck and shoulder colliders one `collisionGroup` with a table that disables those pairs, and strands rest on the head without catching where it meets the body. Convex hulls, spheres, capsules and compounds of them make the smoothest heads; roots must start outside every collider.
 - **`snapToRoots()`** puts every strand back in its built shape on its root, at rest, after teleporting the character; it holds them there for a few steps while the rods come round.
 - A body root is read where it will be as each step ends, so it is exact and replays. An object or a skinned scalp is read as it stands when the step runs, like skinned cloth, and the drawn strands are moved onto it as it is drawn. Animated roots are only as reproducible as the animation.
 - Hair sleeps like any body once nearly still, and a slow swing can stop slightly off where gravity would leave it: `allowSleeping: false` keeps it going.
@@ -1720,7 +1738,7 @@ pnpm install
 pnpm dev
 ```
 
-78 scenes in seven categories, one per hook or feature:
+79 scenes in seven categories, one per hook or feature:
 
 | Category         | Covers                                                                                             |
 | ---------------- | -------------------------------------------------------------------------------------------------- |
@@ -1730,7 +1748,7 @@ pnpm dev
 | **Constraints**  | all 12 constraint hooks · motors · springs · breaking joints · rope built from chained distance joints · coaster and lift · gear train, rack, pulley · crane, turret, drawbridge |
 | **Queries**      | closest hit · any hit · all hits · shape cast · shape overlap + broadphase · point query             |
 | **Events**       | `useBodyContacts` · `useContactListener` · `useSensor` · contact force                             |
-| **Systems**      | character · gravity in any direction, with a ragdoll that gets up on any wall · character contacts · water · cloth · rope · rope ties: a pulley and a crane · tow cable between two cars · car · tank · motorcycle · ragdoll · ragdoll character · ragdoll fit · interpolation · step callbacks · debug rendering · stress test · instancing · manual stepping · save & restore · rollback · breakable objects |
+| **Systems**      | character · gravity in any direction, with a ragdoll that gets up on any wall · character contacts · water · cloth · rope · rope ties: a pulley and a crane · tow cable between two cars · hair on the mannequin (experimental) · car · tank · motorcycle · ragdoll · ragdoll character · ragdoll fit · interpolation · step callbacks · debug rendering · stress test · instancing · manual stepping · save & restore · rollback · breakable objects |
 
 Toolbar toggles for `<PhysicsDebug />`, `<Physics debug>`, `paused`, `interpolate`, and a `1/60` · `1/30` · `1/15` · `vary` timestep switch, so the scenes that exist to show a difference can actually show it.
 

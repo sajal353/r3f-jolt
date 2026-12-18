@@ -26,7 +26,7 @@ const App = () => {
   );
 
   const scene = findScene(sceneName) ?? categories[0].scenes[0];
-  const { Component, hint, hook } = scene;
+  const { Component, hint, hook, experimental } = scene;
 
   // A scene states its own starting point for these; the toolbar overrides it
   // until the next scene switch clears the override. `vary` — one step per
@@ -110,6 +110,7 @@ const App = () => {
         <div className="caption">
           <h1>
             {scene.name} <code>{hook}</code>
+            {experimental && <span className="experimental">experimental</span>}
           </h1>
           <p>{hint}</p>
         </div>

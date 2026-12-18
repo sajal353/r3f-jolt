@@ -94,6 +94,7 @@ export {
   type HairRender,
   type HairGrowth,
   type HoldDistance,
+  type HairStrandsRender,
 } from "@/Jolt/useHair";
 export { useSoftBodyContactListener } from "@/Jolt/useSoftBodyContactListener";
 export type {

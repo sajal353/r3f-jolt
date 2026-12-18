@@ -17,7 +17,10 @@ export interface HairGrowth {
   length: number;
   /** Default 8. */
   segments?: number;
-  /** 0 grows straight out along the surface normal, 1 bends right over to hang down. Default 0.5. */
+  /**
+   * 0 grows straight out along the surface normal; 1 turns, within the first
+   * third of the strand, to hang straight down. Default 0.5.
+   */
   fall?: number;
   /** A helix round each strand: its radius in metres and turns along the strand. */
   curl?: { radius: number; turns: number };
@@ -36,6 +39,8 @@ const DEFAULT_FALL = 0.5;
 const ATTEMPTS_PER_STRAND = 100;
 /** Over this much of the strand a curl grows from nothing, so the root leaves the surface cleanly. */
 const CURL_RAMP = 0.25;
+/** Over this much of the strand a strand turns from the normal to `fall`, as hair leaves a scalp. */
+const FALL_RAMP = 0.35;
 
 /** mulberry32: small, fast and the same everywhere. */
 export const seededRandom = (seed: number) => {
@@ -173,7 +178,7 @@ const growStrand = (
     strand[vertex * 3 + 1] = y;
     strand[vertex * 3 + 2] = z;
 
-    const bend = fall * (vertex + 0.5) / segments;
+    const bend = fall * Math.min(1, (vertex + 0.5) / segments / FALL_RAMP);
     direction.copy(normal).multiplyScalar(1 - bend).addScaledVector(down, bend);
     if (direction.lengthSq() < 1e-12) direction.copy(down);
     at.addScaledVector(direction.normalize(), step);

@@ -12,9 +12,11 @@
 - `SoftBodyBaseApi` and `SoftBodyBodyOptions`: what `useSoftBody` and `useRope` share, exported.
 - `debugColors.rope`.
 
-### Hair
+### Hair (experimental)
 
 - `useHair`: guide strands as Cosserat rods in one soft body, from `strands` polylines or grown on a mesh with `grow` (`count`, `length`, `segments`, `fall`, `curl`, `seed`, `where`). `root` follows an object, a rigid body or a skinned scalp, through Jolt's skinned constraints; `maxDistance` keeps strands near their built shape. Geodesic tethers by default; `render` draws lines, ribbons or tubes. The api adds `strandCount`, `getStrand(i, target?)` and `snapToRoots()`. `UseHairOptions`, `HairApi`, `HairRoot`, `HairRender`, `HairGrowth` and `HoldDistance` are exported.
+- `render: { count, width, tipWidth, clump, smoothing, seed, lod }` on `useHair`: thousands of strands drawn between the guides in one draw call, spread into camera-facing ribbons on the GPU from a texture of the guides' points. `patchMaterial(material)` and `depthMaterial` on the api; `HairStrandsRender` is exported.
+- `hairFriction` and `hairFrictionCell` on `useHair`: neighbouring vertices' velocities pulled together through a grid before each step, for hair against hair.
 - `debugColors.hair`.
 
 ### Packaging
@@ -30,6 +32,8 @@
 - Systems › Rope: a catenary between two posts, a hinged rope beside a clamped cable, and a strand with `curl` beside one without, drawn as striped tubes, ribbons or lines; an instanced chain and a modelled braid bent along its rope.
 - Systems › Rope ties: two weights over a wheel, the rope following and a pulley constraint carrying them; a crane whose hoist, tied to a kinematic boom, ties to the crate you click and lifts it.
 - Systems › Tow cable: drive one car and tow another on a rope tied to both.
+- Systems › Hair (experimental): a groom grown on the mannequin's scalp, riding its skin, drawn as 7 000 strands, falling on kinematic head and shoulder colliders; toggles for the guides, hair friction and wind.
+- Scenes showing something experimental say so in their caption.
 - Systems › Gravity: the ragdoll mannequin joins the room. It goes limp when gravity turns, falls to the new floor and gets up on it. Systems › Gravity tunnel is gone.
 
 ## 0.5.0

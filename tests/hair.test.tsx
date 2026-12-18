@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
 import {
   Bone,
   BoxGeometry,
+  MeshStandardMaterial,
   Float32BufferAttribute,
   Group,
   Matrix4,
@@ -13,6 +14,10 @@ import {
 } from "three";
 import type Jolt from "jolt-physics";
 import { useBox, type UseBoxOptions } from "@/Jolt/useBox";
+import { useSphere } from "@/Jolt/useSphere";
+import { useCapsule } from "@/Jolt/useCapsule";
+import { useGroupFilterTable } from "@/Jolt/useGroupFilterTable";
+import { seededRandom } from "@/Jolt/internal/hairBuild";
 import { useHair, type HairApi, type UseHairOptions } from "@/Jolt/useHair";
 import { growStrands } from "@/Jolt/internal/hairBuild";
 import type { BodyApi } from "@/Jolt/internal/useBody";
@@ -357,6 +362,167 @@ describe("useHair", () => {
     await unmount(renderer);
   });
 
+  it("draws strands between the guides on the GPU, and the guides themselves for debug", async () => {
+    held.hair = [];
+    const group = new Group();
+    group.position.set(0, 2, 0);
+    const renderer = await renderPhysics(
+      <>
+        <Hair slot={0} root={{ object: group }} strands={STRANDS} render={{ count: 300 }} debug />
+        <Hair slot={1} root={{ object: group }} strands={STRANDS} />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 3);
+
+    const drawn = hair(0);
+    expect(drawn.geometry.getAttribute("hairGuide")).toBeDefined();
+    expect(drawn.geometry.getIndex()!.count).toBe(300 * (5 * 3) * 6);
+    expect(drawn.depthMaterial).not.toBeNull();
+    expect(drawn.debugMesh?.geometry.getAttribute("position").count).toBe(drawn.vertexCount);
+    const material = new MeshStandardMaterial();
+    drawn.patchMaterial(material);
+    expect(material.customProgramCacheKey()).toBe("r3f-jolt-hair");
+
+    const plain = new MeshStandardMaterial();
+    hair(1).patchMaterial(plain);
+    expect(plain.customProgramCacheKey()).not.toBe("r3f-jolt-hair");
+    expect(hair(1).depthMaterial).toBeNull();
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("pulls neighbouring strands' velocities together with hairFriction", async () => {
+    held.hair = [];
+    // Twenty strands within a centimetre: one clump.
+    const bundle = Array.from({ length: 20 }, (_, strand) => {
+      const points = new Float32Array(6 * 3);
+      for (let vertex = 0; vertex < 6; vertex += 1) {
+        points[vertex * 3] = (strand % 5) * 0.002;
+        points[vertex * 3 + 1] = -0.03 * vertex;
+        points[vertex * 3 + 2] = Math.floor(strand / 5) * 0.002;
+      }
+      return points;
+    });
+    const left = new Group();
+    left.position.set(-1, 2, 0);
+    const right = new Group();
+    right.position.set(1, 2, 0);
+    const renderer = await renderPhysics(
+      <>
+        <Hair slot={0} root={{ object: left }} strands={bundle} gravityFactor={0} hairFriction={0} />
+        <Hair slot={1} root={{ object: right }} strands={bundle} gravityFactor={0} hairFriction={0.8} hairFrictionCell={0.05} />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 5);
+
+    const random = seededRandom(4);
+    const kicks = Array.from({ length: 120 }, () => [random() - 0.5, random() - 0.5, random() - 0.5] as const);
+    const before = [0, 1].map((slot) => Array.from({ length: 20 }, (_, strand) => hair(slot).getStrand(strand)));
+    for (const slot of [0, 1]) {
+      for (let strand = 0; strand < 20; strand += 1) {
+        for (let vertex = 2; vertex < 6; vertex += 1) {
+          const [x, y, z] = kicks[strand * 6 + vertex];
+          hair(slot).setVertexVelocity(strand * 6 + vertex, [x, y, z]);
+        }
+      }
+    }
+    await step(renderer, 1);
+
+    /** How far apart the tips moved, as the spread of their steps. */
+    const spread = (slot: number) => {
+      const moves = Array.from({ length: 20 }, (_, strand) =>
+        vertexOf(hair(slot).getStrand(strand), 5).sub(vertexOf(before[slot][strand], 5)),
+      );
+      const mean = moves.reduce((sum, move) => sum.add(move), new Vector3()).divideScalar(20);
+      return Math.sqrt(moves.reduce((sum, move) => sum + move.distanceToSquared(mean), 0) / 20);
+    };
+    expect(spread(1)).toBeLessThan(spread(0) * 0.5);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("hangs on its head without catching on a neck in its own group", async () => {
+    held.hair = [];
+    const NECK = 2;
+    const HAIR = 3;
+    const Figure = ({ filtered }: { filtered: boolean }) => {
+      const table = useGroupFilterTable(4, (built) => built.disableCollision(NECK, HAIR));
+      return table ? <Body table={table.filter} filtered={filtered} /> : null;
+    };
+    const Body = ({ table, filtered }: { table: Jolt.GroupFilter; filtered: boolean }) => {
+      const x = filtered ? 1 : -1;
+      const [head] = useState(() => new Group());
+      useSphere({ radius: 0.1, position: [x, 2, 0], motionType: "static", collisionGroup: { filter: table, groupID: 1, subGroupID: 1 } });
+      useCapsule({ radius: 0.06, height: 0.2, position: [x, 1.8, 0], motionType: "static", collisionGroup: { filter: table, groupID: 1, subGroupID: NECK } });
+      head.position.set(x, 2, 0);
+      return (
+        <Hair
+          slot={filtered ? 1 : 0}
+          root={{ object: head }}
+          strands={[0, 1, 2, 3].map((strand) => {
+            const angle = (strand / 4) * Math.PI * 2;
+            const points = new Float32Array(9 * 3);
+            for (let vertex = 0; vertex < 9; vertex += 1) {
+              points[vertex * 3] = Math.cos(angle) * 0.06;
+              points[vertex * 3 + 1] = -0.09 - 0.04 * vertex;
+              points[vertex * 3 + 2] = Math.sin(angle) * 0.06;
+            }
+            return points;
+          })}
+          curl={false}
+          radius={0.005}
+          collisionGroup={filtered ? { filter: table, groupID: 1, subGroupID: HAIR } : undefined}
+        />
+      );
+    };
+    const renderer = await renderPhysics(
+      <>
+        <Figure filtered={false} />
+        <Figure filtered />
+      </>,
+      { strict: true },
+    );
+    await step(renderer, 120);
+
+    /** The nearest any vertex comes to the neck's axis. */
+    const closestToNeck = (slot: number, x: number) => {
+      let nearest = Infinity;
+      for (let strand = 0; strand < 4; strand += 1) {
+        const points = hair(slot).getStrand(strand);
+        for (let vertex = 2; vertex < 9; vertex += 1) {
+          const point = vertexOf(points, vertex);
+          if (point.y < 1.7 || point.y > 1.9) continue;
+          nearest = Math.min(nearest, Math.hypot(point.x - x, point.z));
+        }
+      }
+      return nearest;
+    };
+    expect(closestToNeck(0, -1)).toBeGreaterThan(0.06);
+    expect(closestToNeck(1, 1)).toBeLessThan(0.06);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
+  it("refuses strands drawn between guides of different lengths", async () => {
+    const errors: unknown[] = [];
+    const group = new Group();
+    const renderer = await renderPhysics(
+      <Refused key="uneven" onError={(error) => errors.push(error)}>
+        <Hair root={{ object: group }} strands={[STRANDS[0], STRANDS[1].subarray(0, 12)]} render={{ count: 10 }} />
+      </Refused>,
+    );
+    await step(renderer, 1);
+    expect(String(errors[0])).toMatch(/every guide to have the same number of points/);
+
+    expectNoAsserts();
+    await unmount(renderer);
+  });
+
   it("refuses hair with no strands, and too few sides", async () => {
     const errors: unknown[] = [];
     const group = new Group();
@@ -390,6 +556,13 @@ describe("useHair", () => {
         <Hair slot={0} root={{ object: group }} strands={STRANDS} render="ribbon" />
         <Hair slot={1} root={{ object: group }} strands={STRANDS} render="tube" debug />
         <Hair slot={2} root={{ object: group }} strands={STRANDS} />
+        <Hair
+          slot={3}
+          root={{ object: group }}
+          strands={STRANDS}
+          render={{ count: 500, lod: { near: 1, far: 4 } }}
+          hairFriction={0.5}
+        />
       </>,
     );
     const module = await loadDebugModule();

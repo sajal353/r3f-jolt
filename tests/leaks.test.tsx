@@ -1218,6 +1218,9 @@ const Hair = () => {
     stateId: 51,
     root: { body: head },
     grow: { mesh: block, count: 6, length: 0.3, where: crownOnly },
+    render: { count: 200, lod: { near: 1, far: 5 } },
+    hairFriction: 0.3,
+    debug: true,
   });
 
   useFrame(function exerciseHair() {

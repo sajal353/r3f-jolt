@@ -6,6 +6,7 @@ import {
   Matrix4,
   Vector3,
   type Camera,
+  type Material,
   type Object3D,
   type SkinnedMesh,
 } from "three";
@@ -49,6 +50,12 @@ import {
 } from "./internal/softBodyLifecycle";
 import type { LRAType } from "./internal/softBodyBuild";
 import { resolveAttachBody, type AttachBody } from "./internal/ropeAttach";
+import {
+  createHairStrands,
+  type HairStrands,
+  type HairStrandsRender,
+} from "./internal/hairStrands";
+import { createVelocityGrid } from "./internal/hairFriction";
 import { createDebugView, useDebugFlag, useDebugView, type DebugView } from "./internal/debugView";
 import {
   createDebugLineMaterial,
@@ -59,6 +66,7 @@ import { useWaterBody } from "./internal/useBody";
 import type { JoltApi } from "./types";
 
 export type { HairGrowth, HoldDistance } from "./internal/hairBuild";
+export type { HairStrandsRender } from "./internal/hairStrands";
 
 /**
  * What the roots follow. `object`: any object's world matrix, a bone or an
@@ -106,11 +114,23 @@ export interface UseHairOptions extends Omit<SoftBodyBodyOptions, "vertexRadius"
    * skinned constraints, for hair that keeps its style. Default unlimited.
    */
   maxDistance?: HoldDistance;
-  /** `"line"` (default), camera-facing `"ribbon"`s, `"tube"`s, or nothing. */
-  render?: HairRender;
+  /**
+   * The guides themselves as `"line"`s (default), camera-facing `"ribbon"`s,
+   * `"tube"`s, or nothing; or many more strands drawn between them, built on
+   * the GPU by a material passed through `patchMaterial`.
+   */
+  render?: HairRender | HairStrandsRender;
   radialSegments?: number;
   /** Ribbons and tubes are drawn this wide either side. Default `radius`. Live. */
   renderRadius?: number;
+  /**
+   * Hair against hair: each vertex's velocity is pulled this far, 0 to 1,
+   * towards the average of the vertices near it, so a clump moves as one.
+   * Left out, the pass is not installed. Live.
+   */
+  hairFriction?: number;
+  /** How near counts, metres. Default the guides' mean segment length. Live. */
+  hairFrictionCell?: number;
 }
 
 export interface HairApi extends SoftBodyBaseApi {
@@ -122,6 +142,14 @@ export interface HairApi extends SoftBodyBaseApi {
   getStrand: (strand: number, target?: Float32Array) => Float32Array;
   /** Puts every strand back in its built shape on its root, at rest, on the next step. */
   snapToRoots: () => void;
+  /**
+   * Makes a material draw the strands of `render: { count }`, ribbons spread on
+   * the GPU; accepts `null`, so it can be a material's `ref`. Does nothing for
+   * guides drawn as they are.
+   */
+  patchMaterial: (material: Material | null) => void;
+  /** For the mesh's `customDepthMaterial`, so the strands cast their shadow. */
+  depthMaterial: Material | null;
 }
 
 const DEFAULT_RADIUS = 0.004;
@@ -267,6 +295,8 @@ interface HairInternals {
   handle: SoftBodyHandle;
   render: HairRender;
   strands: StrandGeometry;
+  /** Strands drawn between the guides, in place of `strands`. */
+  gpu: HairStrands | null;
   debugLines: StrandGeometry | null;
   /** Drawn roots land on the root as it is now, not as the step saw it. */
   skin: SkinDriver | null;
@@ -289,12 +319,24 @@ const drawHair = (
   camera: Camera,
   alpha: number,
   stepCount: number,
+  render: HairRender | HairStrandsRender | undefined,
 ) => {
-  const { handle, render, strands, debugLines, pose, drawnFor, skin, drawn } = inner;
+  const { handle, strands, gpu, debugLines, pose, drawnFor, skin, drawn } = inner;
   const { tracker } = handle;
   const corrected = skin ? skin.correct(tracker.local, drawn, alpha, stepCount) : false;
-  const turned =
-    render === "ribbon" && !eyeOf(camera, tracker.origin, pose.eye).equals(drawnFor.eye);
+  eyeOf(camera, tracker.origin, pose.eye);
+
+  if (gpu) {
+    if (moved || corrected || drawnFor.radius < 0) {
+      gpu.writeGuides(pose.positions);
+      debugLines?.write(pose);
+      drawnFor.radius = 0;
+    }
+    if (typeof render === "object") gpu.setView(pose.eye, render);
+    return;
+  }
+
+  const turned = inner.render === "ribbon" && !pose.eye.equals(drawnFor.eye);
   if (!moved && !corrected && !turned && radius === drawnFor.radius) return;
 
   pose.radius = radius;
@@ -303,6 +345,51 @@ const drawHair = (
   if (moved || corrected) debugLines?.write(pose);
   drawnFor.eye.copy(pose.eye);
   drawnFor.radius = radius;
+};
+
+/** Drawn strands need guides of one length: each strand reads the same points from three. */
+const requireEvenGuides = (starts: Uint32Array) => {
+  const points = starts[1] - starts[0];
+  for (let strand = 0; strand + 1 < starts.length; strand += 1) {
+    if (starts[strand + 1] - starts[strand] !== points) {
+      throw new Error(
+        "[r3f-jolt] useHair: strands drawn between guides need every guide to have the same number of points.",
+      );
+    }
+  }
+};
+
+const drawnBetweenGuides = (
+  starts: Uint32Array,
+  restPositions: Float32Array,
+  render: HairStrandsRender,
+) => {
+  const roots = new Float32Array((starts.length - 1) * 3);
+  for (let strand = 0; strand + 1 < starts.length; strand += 1) {
+    roots.set(restPositions.subarray(starts[strand] * 3, starts[strand] * 3 + 3), strand * 3);
+  }
+  return createHairStrands(roots, starts[1] - starts[0], render);
+};
+
+interface HairFriction {
+  amount: number;
+  cell: number | undefined;
+}
+
+/** Before each step, while the hair is awake and the friction above 0. */
+const addFrictionPass = (
+  api: JoltApi,
+  handle: SoftBodyHandle,
+  vertexCount: number,
+  read: () => HairFriction,
+  defaultCell: number,
+) => {
+  const pass = createVelocityGrid(vertexCount);
+  return api.steps.add("before", function rubHair() {
+    const { amount, cell } = read();
+    if (!handle.usable() || amount <= 0 || !api.bodyInterface.IsActive(handle.id)) return;
+    pass(api.Jolt.HEAPF32, handle.layout, cell ?? defaultCell, Math.min(1, amount));
+  });
 };
 
 const writeStrand = (
@@ -327,6 +414,8 @@ const writeStrand = (
 };
 
 /**
+ * Experimental: may change in a minor release.
+ *
  * Guide strands as Cosserat rods, all in one soft body. Roots are held to
  * their root by Jolt's skinned constraints: the root vertex and the one after
  * it exactly, so a strand turns with its root, and the rest free to swing.
@@ -347,13 +436,24 @@ export const useHair = (options: UseHairOptions) => {
   const [mount] = useState(() => options);
   const internals = useRef<HairInternals | null>(null);
 
+  const frictionRef = useRef<HairFriction>({ amount: 0, cell: undefined });
+  const { hairFriction = 0, hairFrictionCell } = options;
+  useEffect(
+    function trackFriction() {
+      frictionRef.current = { amount: hairFriction, cell: hairFrictionCell };
+    },
+    [hairFriction, hairFrictionCell],
+  );
+
   useEffect(() => {
     if (!target) return;
     const jolt = api.Jolt;
     const options = mount;
     requireRoomForBody(api.physicsSystem);
 
-    const render = options.render ?? "line";
+    const strandsRender = typeof options.render === "object" ? options.render : null;
+    const render: HairRender =
+      typeof options.render === "object" ? "none" : (options.render ?? "line");
     const sides = wholeNumber(
       "radialSegments",
       options.radialSegments ?? DEFAULT_RADIAL_SEGMENTS,
@@ -362,6 +462,7 @@ export const useHair = (options: UseHairOptions) => {
     const root = kindOf(options.root, target);
     const frame = rootFrame(api, root);
     const strands = packStrands(strandsInRootSpace(options, frame), "useHair");
+    if (strandsRender) requireEvenGuides(strands.starts);
     const rootSpace = strands.positions.slice();
     const origin = new Vector3().setFromMatrixPosition(frame);
 
@@ -440,7 +541,8 @@ export const useHair = (options: UseHairOptions) => {
 
     const strandSet: StrandSet = { rest: restPositions, starts: strands.starts };
     const drawn = createStrandGeometry(strandSet, render, { sides });
-    const geometry = drawn.geometry;
+    const gpu = strandsRender ? drawnBetweenGuides(strands.starts, restPositions, strandsRender) : null;
+    const geometry = gpu ? gpu.geometry : drawn.geometry;
     const frames = render === "tube" ? createRodFrames(jolt, motion, topology.rodOf) : null;
     if (frames) tracker.follow(frames);
 
@@ -451,6 +553,7 @@ export const useHair = (options: UseHairOptions) => {
       handle,
       render,
       strands: drawn,
+      gpu,
       debugLines: null,
       skin: correctsDrawing ? skin : null,
       drawn: drawnPositions,
@@ -503,6 +606,11 @@ export const useHair = (options: UseHairOptions) => {
       snapToRoots: () => {
         skin.snap(SNAP_STEPS);
       },
+
+      patchMaterial: (material) => {
+        gpu?.patchMaterial(material);
+      },
+      depthMaterial: gpu?.depthMaterial ?? null,
     };
 
     const result = published as HairApi;
@@ -514,6 +622,13 @@ export const useHair = (options: UseHairOptions) => {
     const unsubscribeAir = addAirPass(api, handle, air, function dragHair(heap, layout, wind, drag, delta) {
       dragSegments(heap, layout, topology, radiusRef.current * 2, wind, drag, delta);
     });
+
+    const meanSegment =
+      topology.restLength.reduce((sum, length) => sum + length, 0) / topology.segmentCount;
+    const unsubscribeFriction =
+      options.hairFriction === undefined
+        ? null
+        : addFrictionPass(api, handle, vertexCount, () => frictionRef.current, meanSegment);
 
     const tempAllocator = api.joltInterface.GetTempAllocator();
     // Jolt's hard skin moves the vertices but not the rods' turn, which would
@@ -552,12 +667,14 @@ export const useHair = (options: UseHairOptions) => {
       handle.retire();
       unsubscribeAir();
       unsubscribeRoots();
+      unsubscribeFriction?.();
       setHairApi(undefined);
       internals.current = null;
 
       debugView.hide();
       debugViewRef.current = null;
-      geometry.dispose();
+      drawn.geometry.dispose();
+      gpu?.dispose();
 
       if (api.state.destroyed) return;
       releaseJoints();
@@ -572,6 +689,7 @@ export const useHair = (options: UseHairOptions) => {
     },
     [radius],
   );
+
 
   useLiveSoftBodyOptions(api, hairApi, { ...options, vertexRadius: radius });
   useWaterBody(hairApi?.body, options);
@@ -591,7 +709,15 @@ export const useHair = (options: UseHairOptions) => {
       : tracker.rest(api.Jolt, body, layout, timing);
     const alpha = active && timing.interpolate ? timing.alpha : 1;
 
-    drawHair(inner, moved, options.renderRadius ?? radius, camera, alpha, timing.stepCount);
+    drawHair(
+      inner,
+      moved,
+      options.renderRadius ?? radius,
+      camera,
+      alpha,
+      timing.stepCount,
+      options.render,
+    );
 
     ref.current?.position.copy(tracker.origin);
     hairApi.debugMesh?.position.copy(tracker.origin);
