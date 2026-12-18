@@ -4,10 +4,12 @@ import type Jolt from "jolt-physics";
 import {
   Bone,
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
   CatmullRomCurve3,
   Group,
   Matrix4,
+  Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
   Skeleton,
@@ -59,6 +61,7 @@ import { WaterVolume } from "@/Jolt/WaterVolume";
 import { useSoftBody } from "@/Jolt/useSoftBody";
 import { useSoftBodyContactListener } from "@/Jolt/useSoftBodyContactListener";
 import { useRope } from "@/Jolt/useRope";
+import { useHair } from "@/Jolt/useHair";
 import { PhysicsDebug } from "@/Jolt/PhysicsDebug";
 import {
   addBodies,
@@ -1143,6 +1146,94 @@ const TiedRopes = () => {
   );
 };
 
+const createScalp = () => {
+  const geometry = new BoxGeometry(0.4, 0.4, 0.4);
+  const count = geometry.getAttribute("position").count;
+  const slots = Array.from({ length: count * 4 }, (_, index) => (index % 4 === 0 ? 1 : 0));
+  geometry.setAttribute("skinIndex", new BufferAttribute(new Float32Array(slots), 4));
+  geometry.setAttribute("skinWeight", new BufferAttribute(new Float32Array(slots), 4));
+  const base = new Bone();
+  const neck = new Bone();
+  neck.position.set(0, 0.1, 0);
+  base.add(neck);
+  const scalp = new SkinnedMesh(geometry);
+  scalp.add(base);
+  scalp.bind(new Skeleton([base, neck]));
+  scalp.position.set(2, 2, -2);
+  scalp.updateMatrixWorld(true);
+  const nod = (angle: number) => {
+    neck.rotation.z = angle;
+  };
+  return { scalp, nod };
+};
+
+const swayingGroup = () => {
+  const group = new Group();
+  const sway = (x: number) => {
+    group.position.x = x;
+  };
+  return { group, sway };
+};
+
+const crownOnly = (_point: Vector3, normal: Vector3) => normal.y > 0.5;
+
+const ScalpHair = ({ scalp }: { scalp: SkinnedMesh }) => {
+  useHair({
+    root: { scalp },
+    grow: { mesh: scalp, count: 8, length: 0.3, segments: 4, where: crownOnly },
+    maxDistance: (along) => along * 0.2,
+    render: "tube",
+    debug: true,
+  });
+  return null;
+};
+
+/** Hair on an object, a body and a skinned scalp, the scalp's mounted and unmounted. */
+const Hair = () => {
+  const frame = useRef(0);
+  const [shown, setShown] = useState(true);
+  const [rig] = useState(createScalp);
+  const [{ group, sway }] = useState(swayingGroup);
+  const [ball] = useState(() => new Mesh(new SphereGeometry(0.2, 8, 6)));
+  const [block] = useState(() => new Mesh(new BoxGeometry(0.4, 0.4, 0.4)));
+  const [, head] = useBox({
+    size: [0.4, 0.4, 0.4],
+    position: [-2, 2, -2],
+    motionType: "kinematic",
+    stateId: 50,
+  });
+  const [, onObject] = useHair({
+    root: { object: group },
+    grow: {
+      mesh: ball,
+      count: 10,
+      length: 0.25,
+      curl: { radius: 0.02, turns: 2 },
+      where: crownOnly,
+    },
+    render: "ribbon",
+    wind: [1, 0, 0],
+  });
+  const [, onBody] = useHair({
+    stateId: 51,
+    root: { body: head },
+    grow: { mesh: block, count: 6, length: 0.3, where: crownOnly },
+  });
+
+  useFrame(function exerciseHair() {
+    frame.current += 1;
+    sway(Math.sin(frame.current / 8));
+    rig.nod(Math.sin(frame.current / 6));
+    head?.setLinearVelocity([Math.cos(frame.current / 9), 0, 0]);
+    if (frame.current % 15 === 0) setShown((value) => !value);
+    if (frame.current % 20 === 0) onObject?.snapToRoots();
+    if (frame.current % 10 === 0) onBody?.getStrand(frame.current % onBody.strandCount);
+    if (frame.current % 25 === 0) onBody?.restoreState(onBody.saveState());
+  });
+
+  return shown ? <ScalpHair scalp={rig.scalp} /> : null;
+};
+
 const cycles = async (element: React.ReactElement, frames: number) => {
   const module = await loadDebugModule();
 
@@ -1207,6 +1298,12 @@ describe("mount/unmount leak checks", () => {
 
   it("ropes tied to bodies leave the heap flat, whichever goes first", async () => {
     const { baseline, after } = await cycles(<TiedRopes />, 100);
+    expect(after).toBe(baseline);
+    expectNoAsserts();
+  });
+
+  it("useHair on an object, a body and a scalp leaves the heap flat across cycles", async () => {
+    const { baseline, after } = await cycles(<Hair />, 80);
     expect(after).toBe(baseline);
     expectNoAsserts();
   });

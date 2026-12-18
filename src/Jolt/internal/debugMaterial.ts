@@ -20,6 +20,7 @@ export const debugColors = {
   wheel: "lawngreen",
   softBody: "coral",
   rope: "sandybrown",
+  hair: "goldenrod",
 } as const;
 
 export type DebugShapeKind = keyof typeof debugColors;

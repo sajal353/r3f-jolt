@@ -31,6 +31,7 @@ import {
 import {
   bindSkin,
   createSkinDriver,
+  skeletonJoints,
   type SkinDriver,
   type SoftBodySkinOptions,
 } from "./internal/softBodySkin";
@@ -372,7 +373,12 @@ export const useSoftBody = (
 
     const renderGeometry = cloneForRender(source);
     const skin = binding
-      ? createSkinDriver(jolt, binding, topology.positions)
+      ? createSkinDriver(
+          jolt,
+          binding,
+          topology.positions,
+          skeletonJoints(binding.mesh, binding.joints),
+        )
       : null;
 
     internals.current = {

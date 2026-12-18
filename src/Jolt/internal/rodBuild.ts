@@ -23,6 +23,11 @@ export interface RodBuildOptions {
   mass?: number;
   lra: LRAType;
   lraMaxDistanceMultiplier?: number;
+  /**
+   * Adds what else the settings need, before `Optimize`, when rods are still
+   * in segment order. `inverseMass` is a free vertex's.
+   */
+  finish?: (shared: Jolt.SoftBodySharedSettings, inverseMass: number) => void;
 }
 
 export interface RodTopology {
@@ -343,6 +348,7 @@ export const createRodSettings = (
   shared.CalculateRodProperties();
   freePinnedRods(shared, segmentStart, options.pinned, options.clamped, inverseMass);
   if (!options.curl) straighten(jolt, shared);
+  options.finish?.(shared, inverseMass);
 
   shared.Optimize();
 

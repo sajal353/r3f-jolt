@@ -25,6 +25,7 @@ import {
   expectNoAsserts,
   getApi,
   loadDebugModule,
+  countTypedArrays,
   Refused,
   renderPhysics,
   step,
@@ -471,30 +472,6 @@ const coiled = (): UseRopeOptions => {
 };
 
 const versionOf = (api: RopeApi) => attribute(api.geometry, "position").version;
-
-/** Counts typed arrays built while `run` runs. */
-const countTypedArrays = async (run: () => Promise<void>) => {
-  const kinds = ["Float32Array", "Float64Array", "Uint8Array", "Uint16Array", "Uint32Array"] as const;
-  const originals = kinds.map((kind) => globalThis[kind]);
-  let built = 0;
-  kinds.forEach(function countKind(kind, index) {
-    const Original = originals[index] as unknown as new (...args: unknown[]) => object;
-    globalThis[kind] = class extends Original {
-      constructor(...args: unknown[]) {
-        super(...args);
-        built += 1;
-      }
-    } as never;
-  });
-  try {
-    await run();
-  } finally {
-    kinds.forEach(function restoreKind(kind, index) {
-      globalThis[kind] = originals[index] as never;
-    });
-  }
-  return built;
-};
 
 describe("useRope drawing", () => {
   it("rings its tube at the radius, turned by each segment's frame", async () => {

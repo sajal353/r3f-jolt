@@ -12,6 +12,15 @@
 - `SoftBodyBaseApi` and `SoftBodyBodyOptions`: what `useSoftBody` and `useRope` share, exported.
 - `debugColors.rope`.
 
+### Hair
+
+- `useHair`: guide strands as Cosserat rods in one soft body, from `strands` polylines or grown on a mesh with `grow` (`count`, `length`, `segments`, `fall`, `curl`, `seed`, `where`). `root` follows an object, a rigid body or a skinned scalp, through Jolt's skinned constraints; `maxDistance` keeps strands near their built shape. Geodesic tethers by default; `render` draws lines, ribbons or tubes. The api adds `strandCount`, `getStrand(i, target?)` and `snapToRoots()`. `UseHairOptions`, `HairApi`, `HairRoot`, `HairRender`, `HairGrowth` and `HoldDistance` are exported.
+- `debugColors.hair`.
+
+### Packaging
+
+- Peer ranges have a floor and no ceiling: `react` and `react-dom` `>=19`, `@react-three/fiber` `>=9`, `three` `>=0.156`, `jolt-physics` `>=1.1.1`.
+
 ### Fixes
 
 - `useSoftBody` with a `settingsOverride` that throws no longer leaks its creation settings.

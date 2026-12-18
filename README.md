@@ -7,14 +7,14 @@ Jolt Physics hooks for React Three Fiber.
 
 ## Requirements
 
-| Peer                  | Range          |
-| --------------------- | -------------- |
-| `react` / `react-dom` | `>=19 <19.3`   |
-| `@react-three/fiber`  | `^9`           |
-| `three`               | `>=0.156`      |
-| `jolt-physics`        | `^1.1.1`       |
+| Peer                  | Range      |
+| --------------------- | ---------- |
+| `react` / `react-dom` | `>=19`     |
+| `@react-three/fiber`  | `>=9`      |
+| `three`               | `>=0.156`  |
+| `jolt-physics`        | `>=1.1.1`  |
 
-React 19 and R3F 9 are required — R3F 8 cannot run on React 19.
+React 19 and R3F 9 are required — R3F 8 cannot run on React 19. The ranges have no ceiling; tested with React 19.3, R3F 9.8, three 0.187 and jolt-physics 1.1.2.
 
 ## Install
 
@@ -1108,6 +1108,30 @@ The api: `body`, `geometry`, `debugMesh`, `vertexCount`, `segmentCount`, `restLe
 - **`radius`** is the collision thickness: vertices keep that far off what they touch, and `airDrag` acts on a segment `2 × radius` wide, across it only.
 - **Rays and shape casts do not hit a rope**: it has no faces. `useBodyContacts` and `useSensor` work on it as on any soft body.
 - A hanging rope settles faster and stretches less with more `iterations` (Jolt's default is 5), some `linearDamping` and `lra: "geodesic"`.
+
+## Hair
+
+`useHair(options)` simulates guide strands as Cosserat rods, all in one soft body, their roots following a head.
+
+```tsx
+const [ref, hair] = useHair({
+  root: { object: headBone },
+  grow: { mesh: scalp, count: 200, length: 0.25, where: (point, normal) => normal.y > 0.3 },
+});
+```
+
+Read at mount: `root`, `strands` (polylines, root first, xyz per vertex, in the root's space) or `grow` (`mesh`, `count`, `length`, `segments` (`8`), `fall` (`0.5`), `curl: { radius, turns }`, `seed` (`1`), `where(position, normal)`), `stretchCompliance` (`0`), `bendCompliance` (`10`), `curl` (on), `mass` (total; 1 g a vertex by default), `lra` (`"geodesic"`), `lraMaxDistanceMultiplier` (`1.05`), `maxDistance`, `render` (`"line"` · `"ribbon"` · `"tube"` · `"none"`), `radialSegments` (`4`), `stateId` and the soft-body body options. Live: `radius` (`0.004`), `renderRadius`, `iterations`, `friction`, `restitution`, `gravityFactor`, `linearDamping`, `wind`, `airDrag` (`1`).
+
+The api: `body`, `geometry`, `debugMesh`, `strandCount`, `getStrand(i, target?)`, `snapToRoots()` and the soft-body members.
+
+- **`root`** is what the roots follow: `{ object }`, any object's world matrix, such as a bone; `{ body }`, a rigid body or a body hook's api; or `{ scalp }`, a skinned mesh, each strand riding the skin under its root. The hair is built once the root is there, and rebuilt if it changes.
+- **Roots are held by Jolt's skinned constraints**: the root vertex and the one after it exactly, so a strand turns with its root; the rest swing. **`maxDistance`** (metres, or a function of the distance along the strand and its length) also keeps every vertex that close to where its root carries its built shape, for hair that keeps a style.
+- **`grow`** grows strands on a mesh's surface as modelled, roots spread by area from a seeded generator: the same seed grows the same hair. `fall` bends them from the surface normal towards the ground, `where` keeps roots off the face.
+- **Tethers** (`lra`) tie every vertex to its root, so a strand cannot stretch however fast the head moves.
+- **Compliance works against vertex mass**: hair is 1 g a vertex, which is why its `bendCompliance` default is 10 where a rope's is 0.01. Scale it with `mass`.
+- **`snapToRoots()`** puts every strand back in its built shape on its root, at rest, after teleporting the character; it holds them there for a few steps while the rods come round.
+- A body root is read where it will be as each step ends, so it is exact and replays. An object or a skinned scalp is read as it stands when the step runs, like skinned cloth, and the drawn strands are moved onto it as it is drawn. Animated roots are only as reproducible as the animation.
+- Hair sleeps like any body once nearly still, and a slow swing can stop slightly off where gravity would leave it: `allowSleeping: false` keeps it going.
 
 ## Ragdolls
 

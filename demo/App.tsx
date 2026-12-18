@@ -5,6 +5,9 @@ import { Physics } from "@/Jolt/Physics";
 import { PhysicsDebug } from "@/Jolt/PhysicsDebug";
 import { categories, findScene } from "./scenes";
 
+const NPM_URL = "https://www.npmjs.com/package/r3f-jolt";
+const GITHUB_URL = "https://github.com/sajal353/r3f-jolt";
+
 const TIME_STEPS: { label: string; value: number | "vary" }[] = [
   { label: "1/60", value: 1 / 60 },
   { label: "1/30", value: 1 / 30 },
@@ -40,6 +43,14 @@ const App = () => {
       <nav className="sidebar">
         <div className="brand">
           r3f-jolt<span>examples</span>
+          <div className="links">
+            <a href={NPM_URL} target="_blank" rel="noreferrer">
+              npm
+            </a>
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </div>
         </div>
 
         {categories.map((category) => (

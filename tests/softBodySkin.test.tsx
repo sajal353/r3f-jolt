@@ -297,6 +297,7 @@ describe("useSoftBody skin", () => {
 
     const count = geometry.getAttribute("position").count;
     soft().setVertex(count - 1, [5, 5, 5]);
+    soft().setLinearVelocity([0, 0, 6]);
     soft().snapToSkin();
     await step(renderer, 1);
 

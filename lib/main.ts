@@ -86,6 +86,15 @@ export {
   type AttachBody,
 } from "@/Jolt/useRope";
 export type { StrandRender } from "@/Jolt/internal/strandGeometry";
+export {
+  useHair,
+  type UseHairOptions,
+  type HairApi,
+  type HairRoot,
+  type HairRender,
+  type HairGrowth,
+  type HoldDistance,
+} from "@/Jolt/useHair";
 export { useSoftBodyContactListener } from "@/Jolt/useSoftBodyContactListener";
 export type {
   CharacterContactHandlers,

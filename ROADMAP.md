@@ -276,11 +276,11 @@ Verified: `Body.ApplyBuoyancyImpulse` and `BodyInterface.ApplyBuoyancyImpulse(bo
 
 ### Hair
 
-- [ ] `useHair` taking guide strands, from a groom export or generated from a scalp mesh
-- [ ] Root pinning to a skeleton bone, reusing the 0.4.0 skeleton bridge
-- [ ] `mSkinnedConstraints` + `SkinVertices()` as an alternative binding, keeping strands near an animated shape
-- [ ] LRA constraints (`ELRAType_EuclideanDistance` / `GeodesicDistance`) to stop strands stretching under fast head motion — the classic hair failure mode
-- [ ] Roots skinned to a scalp **mesh**, alongside pinning to a bone
+- [x] `useHair` taking guide strands, from a groom export or generated from a scalp mesh. **Amended:** a groom export comes in as polylines the app converts; growth is seeded, so the same seed grows the same hair
+- [x] Root pinning to a skeleton bone, reusing the 0.4.0 skeleton bridge. **Amended:** through the skinned-cloth skin driver rather than the ragdoll's: a root follows any object's world matrix, a bone included, or a rigid body
+- [x] `mSkinnedConstraints` + `SkinVertices()` as an alternative binding, keeping strands near an animated shape. **Amended:** every root is held this way; `maxDistance` extends it along the strand
+- [x] LRA constraints (`ELRAType_EuclideanDistance` / `GeodesicDistance`) to stop strands stretching under fast head motion — the classic hair failure mode
+- [x] Roots skinned to a scalp **mesh**, alongside pinning to a bone
 - [ ] Guide-strand → rendered-strand interpolation, so a few hundred simulated strands drive thousands of rendered ones
 - [ ] Collision against the character's own colliders without strands catching
 - [ ] Environment collision: expect convex-hull and compound shapes to behave best — upstream's hair system supports only those
@@ -309,8 +309,8 @@ Jolt soft bodies collide only with rigid bodies: cloth folding onto itself passe
 
 - [x] Test a pinned rope reaches a stable catenary and stays within epsilon of it
 - [x] Test rod rotations produce a continuous frame along a strand (no flips between adjacent segments)
-- [ ] Test hair roots track a bone exactly while tips lag
-- [ ] Test strands do not stretch beyond the LRA limit under a fast root snap
+- [x] Test hair roots track a bone exactly while tips lag. **Amended:** exactly for a rigid-body root, read where it will be as the step ends; an object root is read as the step runs, as skinned cloth is
+- [x] Test strands do not stretch beyond the LRA limit under a fast root snap
 - [x] Test per-frame strand update allocates nothing across N frames
 - [ ] Demo: character with simulated hair plus a tow cable between two vehicles
 

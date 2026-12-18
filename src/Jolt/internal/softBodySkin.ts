@@ -36,23 +36,36 @@ const MATRIX_FLOATS = 16;
 /** Into `SoftBodySharedSettingsInvBind`, after the joint index and padding. */
 const INV_BIND_BYTE = 16;
 
-/**
- * What a skinned cloth is bound to, decided once at mount. Rest positions are
- * moved out of the mesh's space into the body's: the bind-pose shape at world
- * scale, around `origin`, which is where the body is created.
- */
-export interface SkinBinding {
-  mesh: SkinnedMesh;
-  joints: readonly Bone[];
-  origin: Vector3;
+/** How each simulated vertex follows the joints, decided once at mount. */
+export interface SkinWeights {
   /** Four joints and four weights per simulated vertex, weights summing to 1. */
   jointOf: Uint16Array;
   weightOf: Float32Array;
-  /** One per joint, column-major: from the body's rest space into the bone's. */
+  /** One per joint, column-major: from the body's rest space into the joint's. */
   inverseBinds: Float32Array;
   maxDistance: Float32Array | null;
   backStopDistance: Float32Array | null;
   backStopRadius: Float32Array | null;
+}
+
+/**
+ * What a skinned cloth is bound to. Rest positions are moved out of the mesh's
+ * space into the body's: the bind-pose shape at world scale, around `origin`,
+ * which is where the body is created.
+ */
+export interface SkinBinding extends SkinWeights {
+  mesh: SkinnedMesh;
+  joints: readonly Bone[];
+  origin: Vector3;
+}
+
+/**
+ * Writes each joint's world matrix, column-major, one after another. Given the
+ * step about to be taken, where the joints will be as it ends.
+ */
+export interface JointReader {
+  count: number;
+  read: (target: Float32Array, delta?: number) => void;
 }
 
 /** The first geometry vertex behind each simulated one. */
@@ -206,17 +219,17 @@ export const bindSkin = (
 };
 
 /** Vertices that never leave the skin: Jolt holds those best with no mass. */
-export const hardSkinned = (binding: SkinBinding, index: number) =>
+export const hardSkinned = (binding: SkinWeights, index: number) =>
   binding.maxDistance !== null && binding.maxDistance[index] === 0;
 
 /** Fills the skin constraints. `pinned` vertices are held to the skin. */
 export const writeSkin = (
   jolt: JoltModule,
   shared: Jolt.SoftBodySharedSettings,
-  binding: SkinBinding,
+  binding: SkinWeights,
   pinned: Uint8Array,
 ) => {
-  const joints = binding.joints.length;
+  const joints = binding.inverseBinds.length / MATRIX_FLOATS;
   const inverseBinds = shared.mInvBindMatrices;
   inverseBinds.resize(joints);
   for (let joint = 0; joint < joints; joint += 1) {
@@ -264,11 +277,11 @@ export const writeSkin = (
  */
 export const createSkinDriver = (
   jolt: JoltModule,
-  binding: SkinBinding,
+  binding: SkinWeights,
   restPositions: Float32Array,
+  joints: JointReader,
 ) => {
-  const { mesh, joints } = binding;
-  const jointCount = joints.length;
+  const jointCount = joints.count;
   const floats = jointCount * MATRIX_FLOATS;
   const matrices = new jolt.ArrayMat44();
   matrices.resize(jointCount);
@@ -283,32 +296,16 @@ export const createSkinDriver = (
   const framePrevious = new Float32Array(floats);
   const live = new Float32Array(floats);
   const offsets = new Float32Array(jointCount * 12);
-  const scratch = new Matrix4();
-  const outer = new Matrix4();
   const blended = new Matrix4();
   const inverseBind = new Matrix4();
 
-  let hard = true;
+  /** Steps left to hard-skin every vertex. */
+  let hard = 1;
   let stepped = false;
   let primed = false;
   let lastStepCount = -1;
 
-  /** A · boneWorld, three's own drawing transform, per joint. */
-  const readJoints = (target: Float32Array) => {
-    if (mesh.bindMode === "detached") {
-      mesh.updateWorldMatrix(true, false);
-      outer.copy(mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
-    } else {
-      outer.identity();
-    }
-
-    for (let joint = 0; joint < jointCount; joint += 1) {
-      const bone = joints[joint];
-      bone.updateWorldMatrix(true, false);
-      scratch.multiplyMatrices(outer, bone.matrixWorld);
-      scratch.toArray(target, joint * MATRIX_FLOATS);
-    }
-  };
+  const readJoints = joints.read;
 
   /**
    * The "before" step callback. Returns whether the joints moved since the
@@ -318,11 +315,12 @@ export const createSkinDriver = (
     body: Jolt.Body,
     motion: Jolt.SoftBodyMotionProperties,
     tempAllocator: Jolt.TempAllocator,
+    delta?: number,
   ) => {
     const swap = stepPrevious;
     stepPrevious = stepCurrent;
     stepCurrent = swap;
-    readJoints(stepCurrent);
+    readJoints(stepCurrent, delta);
 
     let moved = !stepped;
     for (let index = 0; !moved && index < floats; index += 1) {
@@ -341,7 +339,7 @@ export const createSkinDriver = (
 
     // Every step, moved or not: Jolt keeps the skin's previous position
     // alongside its current one, and a skipped call would leave it stale.
-    const hardNow = hard;
+    const hardNow = hard > 0;
     motion.SkinVertices(
       body.GetCenterOfMassTransform(),
       matrixData,
@@ -352,9 +350,9 @@ export const createSkinDriver = (
 
     // The vertices jumped: no blending across that.
     if (hardNow) primed = false;
-    hard = false;
+    hard = Math.max(0, hard - 1);
     stepped = true;
-    return { moved, hard: hardNow };
+    return { moved, hard: hardNow, holding: hard > 0 };
   };
 
   /**
@@ -445,9 +443,9 @@ export const createSkinDriver = (
   return {
     skin,
     correct,
-    /** Hard-skins every vertex on the next step and drops the history. */
-    snap: () => {
-      hard = true;
+    /** Hard-skins every vertex for the next `steps` steps and drops the history. */
+    snap: (steps = 1) => {
+      hard = steps;
     },
     dispose: () => {
       jolt.destroy(matrices);
@@ -456,3 +454,29 @@ export const createSkinDriver = (
 };
 
 export type SkinDriver = ReturnType<typeof createSkinDriver>;
+
+/** A · boneWorld per joint: three's own drawing transform for a skinned mesh. */
+export const skeletonJoints = (
+  mesh: SkinnedMesh,
+  joints: readonly Bone[],
+): JointReader => {
+  const scratch = new Matrix4();
+  const outer = new Matrix4();
+  return {
+    count: joints.length,
+    read: (target) => {
+      if (mesh.bindMode === "detached") {
+        mesh.updateWorldMatrix(true, false);
+        outer.copy(mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
+      } else {
+        outer.identity();
+      }
+
+      joints.forEach(function readBone(bone, joint) {
+        bone.updateWorldMatrix(true, false);
+        scratch.multiplyMatrices(outer, bone.matrixWorld);
+        scratch.toArray(target, joint * MATRIX_FLOATS);
+      });
+    },
+  };
+};
